@@ -1,0 +1,89 @@
+import { neon } from '@neondatabase/serverless'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { parseCookies } from './http.js'
+
+const databaseUrl = process.env.DATABASE_URL
+if (!databaseUrl) throw new Error('DATABASE_URL is not configured')
+
+export const sql = neon(databaseUrl)
+
+export const ensureAuthSchema = async () => {
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_users (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL UNIQUE,
+      shop_name TEXT NOT NULL,
+      pin_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+}
+
+export const normalizePhone = (value = '') => {
+  const phone = String(value).replace(/[\s()-]/g, '')
+  if (phone.startsWith('07')) return `+254${phone.slice(1)}`
+  if (phone.startsWith('254')) return `+${phone}`
+  return phone
+}
+
+export const hashPin = (pin) => {
+  const salt = randomBytes(16).toString('hex')
+  const hash = scryptSync(pin, salt, 64).toString('hex')
+  return `${salt}:${hash}`
+}
+
+export const verifyPin = (pin, stored) => {
+  const [salt, expectedHex] = String(stored).split(':')
+  if (!salt || !expectedHex) return false
+  const actual = scryptSync(pin, salt, 64)
+  const expected = Buffer.from(expectedHex, 'hex')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+const hashToken = (token) => createHash('sha256').update(token).digest('hex')
+
+export const createSession = async (userId) => {
+  const token = randomBytes(32).toString('base64url')
+  const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 30)
+  await sql`INSERT INTO duka_auth_sessions (token_hash, user_id, expires_at) VALUES (${hashToken(token)}, ${userId}, ${expiresAt})`
+  return token
+}
+
+export const getSession = async (req) => {
+  const token = parseCookies(req).duka_session
+  if (!token) return null
+  const rows = await sql`
+    SELECT u.id, u.full_name, u.phone, u.shop_name, s.token_hash
+    FROM duka_auth_sessions s
+    JOIN duka_users u ON u.id = s.user_id
+    WHERE s.token_hash = ${hashToken(token)} AND s.expires_at > NOW()
+    LIMIT 1
+  `
+  return rows[0] || null
+}
+
+export const deleteSession = async (req) => {
+  const token = parseCookies(req).duka_session
+  if (token) await sql`DELETE FROM duka_auth_sessions WHERE token_hash = ${hashToken(token)}`
+}
+
+export const publicUser = (user) => ({ id: user.id, fullName: user.full_name, phone: user.phone, shopName: user.shop_name })
+
+export const validateCredentials = ({ phone, pin }) => {
+  const normalizedPhone = normalizePhone(phone)
+  if (!/^\+?[0-9]{9,15}$/.test(normalizedPhone)) return 'Enter a valid phone number'
+  if (!/^\d{4}$/.test(String(pin || ''))) return 'PIN must be 4 digits'
+  return null
+}
+
+export { hashToken, randomUUID }
