@@ -1,11 +1,13 @@
 import { neon } from '@neondatabase/serverless'
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
 import { parseCookies } from './http.js'
 
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error('DATABASE_URL is not configured')
 
 export const sql = neon(databaseUrl)
+const scryptAsync = promisify(scrypt)
 
 export const ensureAuthSchema = async () => {
   await sql`
@@ -36,16 +38,16 @@ export const normalizePhone = (value = '') => {
   return phone
 }
 
-export const hashPin = (pin) => {
+export const hashPin = async (pin) => {
   const salt = randomBytes(16).toString('hex')
-  const hash = scryptSync(pin, salt, 64).toString('hex')
+  const hash = (await scryptAsync(pin, salt, 64)).toString('hex')
   return `${salt}:${hash}`
 }
 
-export const verifyPin = (pin, stored) => {
+export const verifyPin = async (pin, stored) => {
   const [salt, expectedHex] = String(stored).split(':')
   if (!salt || !expectedHex) return false
-  const actual = scryptSync(pin, salt, 64)
+  const actual = await scryptAsync(pin, salt, 64)
   const expected = Buffer.from(expectedHex, 'hex')
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }

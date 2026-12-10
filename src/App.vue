@@ -37,6 +37,15 @@ const loginPhone = ref('')
 const loginPin = ref('')
 const loginLoading = ref(false)
 const loginError = ref('')
+const accountFullName = ref('')
+const accountPhone = ref('')
+const accountShopName = ref('')
+const accountTermsAccepted = ref(false)
+const accountPin = ref('')
+const accountPinConfirmation = ref('')
+const pinStage = ref('create')
+const accountLoading = ref(false)
+const accountError = ref('')
 const debtPaymentOpen = ref(false)
 const debtPaymentAmount = ref('')
 const familyPlanningDate = ref('2026-12-18')
@@ -133,6 +142,68 @@ const login = async () => {
   }
 }
 
+const continueAccountSetup = () => {
+  accountError.value = ''
+  if (!accountFullName.value.trim() || !accountPhone.value.trim() || !accountShopName.value.trim()) {
+    accountError.value = 'Enter your full name, phone number, and shop name.'
+    return
+  }
+  if (!accountTermsAccepted.value) {
+    accountError.value = 'Accept the Terms and Conditions to continue.'
+    return
+  }
+  accountPin.value = ''
+  accountPinConfirmation.value = ''
+  pinStage.value = 'create'
+  navigate('create-pin')
+}
+
+const handlePinKey = (key) => {
+  const target = pinStage.value === 'create' ? accountPin : accountPinConfirmation
+  if (key === '⌫') target.value = target.value.slice(0, -1)
+  else if (/^\d$/.test(String(key)) && target.value.length < 4) target.value += key
+  accountError.value = ''
+}
+
+const createAccount = async () => {
+  accountError.value = ''
+  if (pinStage.value === 'create') {
+    if (accountPin.value.length !== 4) {
+      accountError.value = 'Enter all 4 digits of your PIN.'
+      return
+    }
+    pinStage.value = 'confirm'
+    accountPinConfirmation.value = ''
+    return
+  }
+  if (accountPinConfirmation.value.length !== 4) {
+    accountError.value = 'Confirm all 4 digits of your PIN.'
+    return
+  }
+  if (accountPinConfirmation.value !== accountPin.value) {
+    accountError.value = 'The PINs do not match. Try again.'
+    accountPinConfirmation.value = ''
+    return
+  }
+  if (accountLoading.value) return
+  accountLoading.value = true
+  try {
+    const response = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ fullName: accountFullName.value, phone: accountPhone.value, shopName: accountShopName.value, pin: accountPin.value }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to create account')
+    navigate('dashboard')
+  } catch (error) {
+    accountError.value = error instanceof TypeError ? 'Unable to reach the account service. Check your connection and try again.' : error.message
+  } finally {
+    accountLoading.value = false
+  }
+}
+
 const openCustomer = (row) => {
   selectedCustomer.value = { initials: row[0], name: row[1], contact: row[2], balance: row[3], status: row[4], familyPlanning: isFamilyPlanning(row), nextReminder: '18 Dec 2026', visits: selectedCustomer.value.visits }
   showAllVisits.value = false
@@ -224,19 +295,22 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
       <section v-if="currentScreen === 'create-account'" class="auth-screen">
         <div class="auth-mark">C</div>
         <h1>Create Account</h1><p>Sign up to start managing your shop</p>
-        <label>Full name<input placeholder="e.g. Wanjiku Kamau" /></label>
-        <label>Phone number<input placeholder="+254 7XX XXX XXX" /></label>
-        <label>Shop name<input placeholder="e.g. Corner Shop" /></label>
-        <label class="check-row"><input type="checkbox" /> <span>I accept the Terms and Conditions</span></label>
-        <button class="primary-button" @click="navigate('create-pin')">Continue <ArrowRight :size="18" /></button>
+        <label>Full name<input v-model.trim="accountFullName" autocomplete="name" placeholder="e.g. Wanjiku Kamau" :disabled="accountLoading" /></label>
+        <label>Phone number<input v-model.trim="accountPhone" inputmode="tel" autocomplete="tel" placeholder="+254 7XX XXX XXX" :disabled="accountLoading" /></label>
+        <label>Shop name<input v-model.trim="accountShopName" autocomplete="organization" placeholder="e.g. Corner Pharmacy" :disabled="accountLoading" /></label>
+        <label class="check-row"><input v-model="accountTermsAccepted" type="checkbox" :disabled="accountLoading" /> <span>I accept the Terms and Conditions</span></label>
+        <p v-if="accountError" class="form-error" role="alert">{{ accountError }}</p>
+        <button class="primary-button" :disabled="accountLoading" @click="continueAccountSetup">Continue <ArrowRight :size="18" /></button>
         <button class="text-button" @click="navigate('login')">Already have an account? Log in</button>
       </section>
 
       <section v-else-if="currentScreen === 'create-pin'" class="auth-screen pin-screen">
-        <div class="auth-mark">C</div><h1>Create PIN</h1><p>Choose a 4-digit PIN to protect your shop</p>
-        <div class="pin-dots"><i class="filled"></i><i class="filled"></i><i></i><i></i></div>
-        <div class="keypad"><button v-for="key in [1,2,3,4,5,6,7,8,9,'',0,'⌫']" :key="key">{{ key }}</button></div>
-        <button class="primary-button" @click="navigate('login')">Finish setup <Check :size="18" /></button>
+        <div class="auth-mark">C</div><h1>{{ pinStage === 'create' ? 'Create PIN' : 'Confirm PIN' }}</h1><p>{{ pinStage === 'create' ? 'Choose a 4-digit PIN to protect your shop' : 'Enter the same PIN again to confirm' }}</p>
+        <div class="pin-dots"><i v-for="index in 4" :key="index" :class="{ filled: index <= (pinStage === 'create' ? accountPin.length : accountPinConfirmation.length) }"></i></div>
+        <div class="keypad"><button v-for="key in [1,2,3,4,5,6,7,8,9,'',0,'⌫']" :key="key" :disabled="accountLoading || key === ''" @click="handlePinKey(key)">{{ key }}</button></div>
+        <p v-if="accountError" class="form-error" role="alert">{{ accountError }}</p>
+        <button class="primary-button" :disabled="accountLoading" @click="createAccount">{{ accountLoading ? 'Creating account...' : pinStage === 'create' ? 'Continue' : 'Finish setup' }} <Check v-if="pinStage === 'confirm' && !accountLoading" :size="18" /><ArrowRight v-else-if="!accountLoading" :size="18" /></button>
+        <button class="text-button" :disabled="accountLoading" @click="pinStage === 'confirm' ? (pinStage = 'create', accountPinConfirmation = '') : navigate('create-account')">Back</button>
       </section>
 
       <section v-else-if="currentScreen === 'login'" class="auth-screen login-screen">

@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     if (validationError) return json(res, 400, { error: validationError })
     const rows = await sql`SELECT id, full_name, phone, shop_name, pin_hash FROM duka_users WHERE phone = ${phone} LIMIT 1`
     const user = rows[0]
-    if (!user || !verifyPin(pin, user.pin_hash)) return json(res, 401, { error: 'Phone number or PIN is incorrect' })
+    if (!user || !(await verifyPin(pin, user.pin_hash))) return json(res, 401, { error: 'Phone number or PIN is incorrect' })
     const token = await createSession(user.id)
     setSessionCookie(res, token)
     return json(res, 200, { user: publicUser(user) })
