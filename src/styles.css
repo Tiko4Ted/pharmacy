@@ -64,6 +64,7 @@ svg { flex: 0 0 auto; }
 .dashboard-screen .page-menu-trigger { left: 16px; right: auto; z-index: 3; }
 .home-fab { position: fixed; right: max(18px, calc((100vw - 390px) / 2 + 18px)); bottom: 84px; z-index: 6; display: inline-flex; align-items: center; gap: 8px; padding: 13px 17px; border-radius: 999px; color: #fff; background: var(--teal); box-shadow: 0 10px 25px rgba(9, 102, 94, .28); font-size: 13px; font-weight: 700; }
 .home-fab:active { transform: translateY(1px); }
+.primary-button:disabled { opacity: .65; cursor: wait; transform: none; }.form-error { margin: -2px 0 10px; color: #bd3e3e; font-size: 12px; line-height: 1.4; text-align: left; }
 .customer-fab { background: var(--teal-dark); }
 .customer-button { width: 100%; background: #fff; text-align: left; }
 .customer-detail-hero { display: flex; align-items: center; gap: 14px; padding: 17px; border-radius: 15px; color: #fff; background: linear-gradient(135deg, #158a7e, #2e9388); }

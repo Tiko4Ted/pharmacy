@@ -33,6 +33,10 @@ const currentScreen = ref('login')
 const toast = ref('')
 const search = ref('')
 const menuOpen = ref(false)
+const loginPhone = ref('')
+const loginPin = ref('')
+const loginLoading = ref(false)
+const loginError = ref('')
 const debtPaymentOpen = ref(false)
 const debtPaymentAmount = ref('')
 const familyPlanningDate = ref('2026-12-18')
@@ -106,6 +110,27 @@ const navigate = (screen) => {
   if (screen !== 'customer-detail') debtPaymentOpen.value = false
   if (screen !== 'supplier-detail') supplierPaymentOpen.value = false
   window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+}
+
+const login = async () => {
+  if (loginLoading.value) return
+  loginError.value = ''
+  loginLoading.value = true
+  try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ phone: loginPhone.value, pin: loginPin.value }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to log in')
+    navigate('dashboard')
+  } catch (error) {
+    loginError.value = error instanceof TypeError ? 'Unable to reach the login service. Check your connection and try again.' : error.message
+  } finally {
+    loginLoading.value = false
+  }
 }
 
 const openCustomer = (row) => {
@@ -216,10 +241,11 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'login'" class="auth-screen login-screen">
         <div class="auth-mark">C</div><h1>Welcome back!</h1><p>Log in to your shop</p>
-        <label>Phone number<input value="+254 712 345 678" /></label>
-        <label>PIN<input value="••••" type="password" /></label>
+        <label>Phone number<input v-model.trim="loginPhone" inputmode="tel" autocomplete="tel" placeholder="+254 7XX XXX XXX" :disabled="loginLoading" /></label>
+        <label>PIN<input v-model="loginPin" inputmode="numeric" autocomplete="current-password" maxlength="4" placeholder="Enter 4-digit PIN" type="password" :disabled="loginLoading" @keyup.enter="login" /></label>
+        <p v-if="loginError" class="form-error" role="alert">{{ loginError }}</p>
         <button class="forgot-button">Forgot PIN?</button>
-        <button class="primary-button" @click="navigate('dashboard')">Log in <ArrowRight :size="18" /></button>
+        <button class="primary-button" :disabled="loginLoading" @click="login">{{ loginLoading ? 'Checking account...' : 'Log in' }} <ArrowRight v-if="!loginLoading" :size="18" /></button>
         <button class="download-button" @click="showToast('APK download link will be connected in the release setup.')"><DownloadSimple :size="18" /> Download Android app</button>
         <button class="text-button" @click="navigate('create-account')">Create a new account</button>
       </section>
