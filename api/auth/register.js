@@ -1,4 +1,4 @@
-import { createSession, hashPin, normalizePhone, publicUser, randomUUID, sql, validateCredentials } from '../_lib/auth.js'
+import { createSession, hashPin, normalizePhone, publicUser, randomUUID, recordActivity, sql, validateCredentials } from '../_lib/auth.js'
 import { json, methodNotAllowed, readJson, setSessionCookie } from '../_lib/http.js'
 
 export default async function handler(req, res) {
@@ -17,11 +17,13 @@ export default async function handler(req, res) {
     const user = { id: randomUUID(), full_name: fullName, phone, shop_name: shopName, pin_hash: await hashPin(pin) }
     try {
       await sql`INSERT INTO duka_users (id, full_name, phone, shop_name, pin_hash) VALUES (${user.id}, ${user.full_name}, ${user.phone}, ${user.shop_name}, ${user.pin_hash})`
+      await sql`INSERT INTO duka_user_notifications (user_id) VALUES (${user.id}) ON CONFLICT (user_id) DO NOTHING`
     } catch (error) {
       if (error.code === '23505') return json(res, 409, { error: 'An account already exists for this phone number' })
       throw error
     }
     const token = await createSession(user.id)
+    await recordActivity(user.id, 'account_created')
     setSessionCookie(res, token)
     return json(res, 201, { user: publicUser(user) })
   } catch (error) {

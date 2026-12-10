@@ -29,6 +29,25 @@ export const ensureAuthSchema = async () => {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_user_notifications (
+      user_id TEXT PRIMARY KEY REFERENCES duka_users(id) ON DELETE CASCADE,
+      sms_reminders BOOLEAN NOT NULL DEFAULT TRUE,
+      family_planning_reminders BOOLEAN NOT NULL DEFAULT TRUE,
+      login_alerts BOOLEAN NOT NULL DEFAULT TRUE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_account_activity (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`CREATE INDEX IF NOT EXISTS duka_account_activity_user_created_idx ON duka_account_activity (user_id, created_at DESC)`
 }
 
 export const normalizePhone = (value = '') => {
@@ -80,6 +99,18 @@ export const deleteSession = async (req) => {
 }
 
 export const publicUser = (user) => ({ id: user.id, fullName: user.full_name, phone: user.phone, shopName: user.shop_name })
+
+export const getAuthenticatedUser = async (req) => getSession(req)
+
+export const recordActivity = async (userId, eventType, metadata = {}) => {
+  await sql`INSERT INTO duka_account_activity (id, user_id, event_type, metadata) VALUES (${randomUUID()}, ${userId}, ${eventType}, ${JSON.stringify(metadata)}::jsonb)`
+}
+
+export const publicNotifications = (row = {}) => ({
+  smsReminders: row.sms_reminders ?? true,
+  familyPlanningReminders: row.family_planning_reminders ?? true,
+  loginAlerts: row.login_alerts ?? true,
+})
 
 export const validateCredentials = ({ phone, pin }) => {
   const normalizedPhone = normalizePhone(phone)

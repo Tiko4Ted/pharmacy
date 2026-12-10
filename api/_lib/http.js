@@ -7,10 +7,17 @@ export const methodNotAllowed = (res, methods) => {
   json(res, 405, { error: 'Method not allowed' })
 }
 
-export const readJson = async (req) => {
+export const readJson = async (req, maxBytes = 32 * 1024) => {
   if (req.body && typeof req.body === 'object') return req.body
   let raw = ''
-  for await (const chunk of req) raw += chunk
+  for await (const chunk of req) {
+    raw += chunk
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      const error = new Error('Request body is too large')
+      error.statusCode = 413
+      throw error
+    }
+  }
   return raw ? JSON.parse(raw) : {}
 }
 

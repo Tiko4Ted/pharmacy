@@ -1,4 +1,4 @@
-import { createSession, normalizePhone, publicUser, validateCredentials, verifyPin } from '../_lib/auth.js'
+import { createSession, normalizePhone, publicUser, recordActivity, validateCredentials, verifyPin } from '../_lib/auth.js'
 import { json, methodNotAllowed, readJson, setSessionCookie } from '../_lib/http.js'
 import { sql } from '../_lib/auth.js'
 
@@ -14,6 +14,7 @@ export default async function handler(req, res) {
     const user = rows[0]
     if (!user || !(await verifyPin(pin, user.pin_hash))) return json(res, 401, { error: 'Phone number or PIN is incorrect' })
     const token = await createSession(user.id)
+    await recordActivity(user.id, 'login')
     setSessionCookie(res, token)
     return json(res, 200, { user: publicUser(user) })
   } catch (error) {

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, h, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import {
   PhArrowLeft as ArrowLeft,
   PhArrowRight as ArrowRight,
@@ -46,6 +46,17 @@ const accountPinConfirmation = ref('')
 const pinStage = ref('create')
 const accountLoading = ref(false)
 const accountError = ref('')
+const currentUser = ref(null)
+const profileLoading = ref(false)
+const profileError = ref('')
+const personalName = ref('')
+const personalPhone = ref('')
+const shopName = ref('')
+const currentPin = ref('')
+const newPin = ref('')
+const confirmNewPin = ref('')
+const notificationSettings = ref({ smsReminders: true, familyPlanningReminders: true, loginAlerts: true })
+const activities = ref([])
 const debtPaymentOpen = ref(false)
 const debtPaymentAmount = ref('')
 const familyPlanningDate = ref('2026-12-18')
@@ -104,13 +115,16 @@ const supplierPaymentAmount = ref('')
 const selectedSupplier = ref({ initials: 'UG', name: 'Unga Group Ltd', contact: 'Maize and wheat flour supplier', balance: 'KES 62,000', status: 'Owed', supplies: [{ date: '08 Dec 2026', description: 'Pharmacy stock delivery', total: 'KES 84,000' }, { date: '25 Nov 2026', description: 'Flour and wellness products', total: 'KES 36,500' }], payments: [{ date: '10 Dec 2026', method: 'M-Pesa', amount: 'KES 22,000' }, { date: '02 Dec 2026', method: 'Bank transfer', amount: 'KES 15,000' }] })
 
 const screens = [
-  'create-account', 'create-pin', 'login', 'profile', 'dashboard', 'sales',
+  'create-account', 'create-pin', 'login', 'profile', 'profile-personal', 'profile-shop', 'profile-pin', 'profile-notifications', 'profile-activity', 'dashboard', 'sales',
   'new-sale', 'payment-received', 'customers', 'customer-detail', 'add-customer', 'suppliers',
   'add-supplier', 'supplier-detail', 'stock', 'add-stock',
 ]
 
 const screenIndex = computed(() => screens.indexOf(currentScreen.value))
 const isAppScreen = computed(() => screenIndex.value >= 3)
+const userName = computed(() => currentUser.value?.fullName || 'Shop owner')
+const userShop = computed(() => currentUser.value?.shopName || 'Your shop')
+const userInitials = computed(() => userName.value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'U')
 
 const navigate = (screen) => {
   currentScreen.value = screen
@@ -134,11 +148,92 @@ const login = async () => {
     })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to log in')
+    currentUser.value = payload.user
     navigate('dashboard')
   } catch (error) {
     loginError.value = error instanceof TypeError ? 'Unable to reach the login service. Check your connection and try again.' : error.message
   } finally {
     loginLoading.value = false
+  }
+}
+
+const loadSession = async () => {
+  try {
+    const response = await fetch('/api/auth/me', { credentials: 'include' })
+    if (!response.ok) return
+    const payload = await response.json()
+    currentUser.value = payload.user
+    if (currentScreen.value === 'login') navigate('dashboard')
+  } catch {
+    // The login screen remains available when the session service is unreachable.
+  }
+}
+
+const loadProfile = async (screen) => {
+  profileError.value = ''
+  if (screen === 'profile-pin') return
+  profileLoading.value = true
+  try {
+    const endpoint = { 'profile-personal': 'personal', 'profile-shop': 'shop', 'profile-notifications': 'notifications', 'profile-activity': 'activity' }[screen]
+    const response = await fetch(`/api/profile/${endpoint}`, { credentials: 'include' })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to load profile')
+    if (screen === 'profile-personal') {
+      personalName.value = payload.user.fullName
+      personalPhone.value = payload.user.phone
+    } else if (screen === 'profile-shop') {
+      shopName.value = payload.shop.shopName
+    } else if (screen === 'profile-notifications') {
+      notificationSettings.value = payload.notifications
+    } else if (screen === 'profile-activity') {
+      activities.value = payload.activities
+    }
+  } catch (error) {
+    profileError.value = error instanceof TypeError ? 'Unable to reach the profile service.' : error.message
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const logout = async () => {
+  try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }) } finally { currentUser.value = null; navigate('login') }
+}
+
+const openProfileSection = (screen) => {
+  navigate(screen)
+  loadProfile(screen)
+}
+
+const savePersonal = async () => {
+  await saveProfile('/api/profile/personal', { fullName: personalName.value, phone: personalPhone.value }, (payload) => { currentUser.value = payload.user })
+}
+
+const saveShop = async () => {
+  await saveProfile('/api/profile/shop', { shopName: shopName.value }, (payload) => { currentUser.value = payload.user })
+}
+
+const savePin = async () => {
+  if (newPin.value !== confirmNewPin.value) { profileError.value = 'The new PINs do not match.'; return }
+  await saveProfile('/api/profile/pin', { currentPin: currentPin.value, newPin: newPin.value }, () => { currentPin.value = ''; newPin.value = ''; confirmNewPin.value = '' }, 'POST')
+}
+
+const saveNotifications = async () => {
+  await saveProfile('/api/profile/notifications', notificationSettings.value, (payload) => { notificationSettings.value = payload.notifications })
+}
+
+const saveProfile = async (endpoint, body, onSuccess, method = 'PATCH') => {
+  profileError.value = ''
+  profileLoading.value = true
+  try {
+    const response = await fetch(endpoint, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to save changes')
+    onSuccess(payload)
+    showToast('Changes saved')
+  } catch (error) {
+    profileError.value = error instanceof TypeError ? 'Unable to reach the profile service.' : error.message
+  } finally {
+    profileLoading.value = false
   }
 }
 
@@ -196,6 +291,7 @@ const createAccount = async () => {
     })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to create account')
+    currentUser.value = payload.user
     navigate('dashboard')
   } catch (error) {
     accountError.value = error instanceof TypeError ? 'Unable to reach the account service. Check your connection and try again.' : error.message
@@ -203,6 +299,8 @@ const createAccount = async () => {
     accountLoading.value = false
   }
 }
+
+onMounted(loadSession)
 
 const openCustomer = (row) => {
   selectedCustomer.value = { initials: row[0], name: row[1], contact: row[2], balance: row[3], status: row[4], familyPlanning: isFamilyPlanning(row), nextReminder: '18 Dec 2026', visits: selectedCustomer.value.visits }
@@ -274,7 +372,7 @@ const statusClass = (status) => status === 'Cleared' ? 'status cleared' : status
 const icon = (component, props = {}) => h(component, { size: 20, ...props })
 const AppHeader = { props: ['title', 'subtitle', 'back', 'homeHeader'], emits: ['back', 'menu'], setup(props, { emit }) { return () => h('div', { class: ['page-header', { 'home-header': props.homeHeader }] }, [props.back !== false ? h('button', { class: 'back-button', onClick: () => emit('back') }, [icon(ArrowLeft)]) : null, h('div', [h('h1', props.title), h('p', props.subtitle)]), h('button', { class: 'page-menu-trigger', 'aria-label': 'Open menu', onClick: () => emit('menu') }, [icon(List, { size: 21 })])]) } }
 const PageHeader = { props: ['title', 'subtitle', 'placeholder', 'modelValue'], emits: ['update:modelValue', 'menu'], setup(props, { emit }) { return () => h('div', { class: 'page-header' }, [h('div', [h('h1', props.title), h('p', props.subtitle)]), h('button', { class: 'page-menu-trigger', 'aria-label': 'Open menu', onClick: () => emit('menu') }, [icon(List, { size: 21 })]), h('div', { class: 'search-field' }, [icon(MagnifyingGlass, { size: 19 }), h('input', { placeholder: props.placeholder, value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) })])]) } }
-const ListRow = { props: ['icon', 'label'], setup(props) { return () => h('button', { class: 'list-row' }, [icon(props.icon, { size: 21 }), h('span', props.label), icon(CaretRight, { size: 18 })]) } }
+const ListRow = { props: ['icon', 'label'], emits: ['click'], setup(props, { emit }) { return () => h('button', { class: 'list-row', onClick: () => emit('click') }, [icon(props.icon, { size: 21 }), h('span', props.label), icon(CaretRight, { size: 18 })]) } }
 const QuickAction = { props: ['icon', 'label'], setup(props, { emit }) { return () => h('button', { class: 'quick-action', onClick: () => emit('click') }, [h('span', [icon(props.icon, { size: 22 })]), h('small', props.label)]) } }
 const MetricCard = { props: ['label', 'value', 'note', 'icon', 'warning'], setup(props) { return () => h('div', { class: 'metric-card' }, [h('span', { class: ['metric-icon', { warning: props.warning }] }, [icon(props.icon, { size: 19 })]), h('small', props.label), h('strong', props.value), h('em', { class: { warning: props.warning } }, props.note)]) } }
 const SaleRow = { props: ['initials', 'name', 'receipt', 'amount', 'badge'], setup(props) { return () => h('div', { class: 'customer-row' }, [h('div', { class: 'avatar' }, props.initials), h('div', { class: 'row-main' }, [h('strong', props.name), h('small', props.receipt)]), h('div', { class: 'row-side' }, [h('strong', props.amount), h('small', { class: 'status owing' }, props.badge)])]) } }
@@ -326,14 +424,47 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'profile'" class="product-screen">
         <AppHeader title="Menu" subtitle="Manage your shop" :back="false" @menu="toggleMenu" />
-        <div class="profile-hero"><div class="avatar avatar-large">WK</div><div><h2>Wanjiku Kamau</h2><p>Owner · Corner Shop</p></div></div>
+        <div class="profile-hero"><div class="avatar avatar-large">{{ userInitials }}</div><div><h2>{{ userName }}</h2><p>Owner · {{ userShop }}</p></div></div>
         <div class="list-card profile-list">
-          <ListRow :icon="User" label="Personal details" /><ListRow :icon="Storefront" label="Shop details" /><ListRow :icon="CreditCard" label="Change PIN" /><ListRow :icon="Bell" label="Notifications" /><ListRow :icon="ChartLineUp" label="Account activity" />
-        </div><button class="list-card logout-row" @click="navigate('login')"><SignOut :size="21" /> Log out</button>
+          <ListRow :icon="User" label="Personal details" @click="openProfileSection('profile-personal')" /><ListRow :icon="Storefront" label="Shop details" @click="openProfileSection('profile-shop')" /><ListRow :icon="CreditCard" label="Change PIN" @click="openProfileSection('profile-pin')" /><ListRow :icon="Bell" label="Notifications" @click="openProfileSection('profile-notifications')" /><ListRow :icon="ChartLineUp" label="Account activity" @click="openProfileSection('profile-activity')" />
+        </div><button class="list-card logout-row" @click="logout"><SignOut :size="21" /> Log out</button>
+      </section>
+
+      <section v-else-if="currentScreen === 'profile-personal'" class="product-screen">
+        <AppHeader title="Personal details" subtitle="Keep your account information current" @back="navigate('profile')" @menu="toggleMenu" />
+        <label>Full name<input v-model.trim="personalName" autocomplete="name" :disabled="profileLoading" /></label>
+        <label>Phone number<input v-model.trim="personalPhone" inputmode="tel" autocomplete="tel" :disabled="profileLoading" /></label>
+        <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p><button class="primary-button" :disabled="profileLoading" @click="savePersonal">{{ profileLoading ? 'Saving...' : 'Save changes' }} <Check :size="18" /></button>
+      </section>
+
+      <section v-else-if="currentScreen === 'profile-shop'" class="product-screen">
+        <AppHeader title="Shop details" subtitle="Manage the shop identity on your account" @back="navigate('profile')" @menu="toggleMenu" />
+        <label>Shop name<input v-model.trim="shopName" autocomplete="organization" :disabled="profileLoading" /></label>
+        <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p><button class="primary-button" :disabled="profileLoading" @click="saveShop">{{ profileLoading ? 'Saving...' : 'Save changes' }} <Check :size="18" /></button>
+      </section>
+
+      <section v-else-if="currentScreen === 'profile-pin'" class="product-screen">
+        <AppHeader title="Change PIN" subtitle="Use a new 4-digit PIN you do not reuse elsewhere" @back="navigate('profile')" @menu="toggleMenu" />
+        <label>Current PIN<input v-model="currentPin" inputmode="numeric" maxlength="4" type="password" autocomplete="current-password" :disabled="profileLoading" /></label>
+        <label>New PIN<input v-model="newPin" inputmode="numeric" maxlength="4" type="password" autocomplete="new-password" :disabled="profileLoading" /></label>
+        <label>Confirm new PIN<input v-model="confirmNewPin" inputmode="numeric" maxlength="4" type="password" autocomplete="new-password" :disabled="profileLoading" /></label>
+        <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p><button class="primary-button" :disabled="profileLoading" @click="savePin">{{ profileLoading ? 'Updating...' : 'Update PIN' }} <Check :size="18" /></button>
+      </section>
+
+      <section v-else-if="currentScreen === 'profile-notifications'" class="product-screen">
+        <AppHeader title="Notifications" subtitle="Choose how Duka Manager keeps you informed" @back="navigate('profile')" @menu="toggleMenu" />
+        <div class="list-card profile-list"><label class="check-row"><input v-model="notificationSettings.smsReminders" type="checkbox" :disabled="profileLoading" /><span>SMS reminders</span></label><label class="check-row"><input v-model="notificationSettings.familyPlanningReminders" type="checkbox" :disabled="profileLoading" /><span>Family planning reminders</span></label><label class="check-row"><input v-model="notificationSettings.loginAlerts" type="checkbox" :disabled="profileLoading" /><span>Login alerts</span></label></div>
+        <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p><button class="primary-button" :disabled="profileLoading" @click="saveNotifications">{{ profileLoading ? 'Saving...' : 'Save preferences' }} <Check :size="18" /></button>
+      </section>
+
+      <section v-else-if="currentScreen === 'profile-activity'" class="product-screen">
+        <AppHeader title="Account activity" subtitle="Recent security and profile events" @back="navigate('profile')" @menu="toggleMenu" />
+        <div class="list-card ledger-list"><div v-for="activity in activities" :key="`${activity.type}-${activity.createdAt}`" class="ledger-row"><div><strong>{{ activity.label }}</strong><small>{{ new Date(activity.createdAt).toLocaleString('en-GB') }}</small></div><ChartLineUp :size="18" /></div><p v-if="!profileLoading && !activities.length" class="empty-state">No account activity yet.</p></div>
+        <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p>
       </section>
 
       <section v-else-if="currentScreen === 'dashboard'" class="product-screen dashboard-screen">
-        <AppHeader title="Good afternoon, Wanjiku" subtitle="Here’s what’s happening in your shop today" :back="false" home-header @menu="toggleMenu" />
+        <AppHeader :title="`Good afternoon, ${userName.split(' ')[0]}`" subtitle="Here’s what’s happening in your shop today" :back="false" home-header @menu="toggleMenu" />
         <div class="sales-hero"><span>Today’s sales</span><strong>{{ mockData.dashboard.todaySales }}</strong><small>{{ mockData.dashboard.yesterdayChange }} · {{ mockData.dashboard.receipts }} receipts</small></div>
         <div class="quick-actions"><QuickAction :icon="UsersThree" label="Customer" @click="navigate('customers')" /><QuickAction :icon="Truck" label="Supplier" @click="navigate('suppliers')" /><QuickAction :icon="Package" label="Stock In" @click="navigate('stock')" /></div>
         <div class="metric-grid"><MetricCard label="M-Pesa payments" :value="mockData.dashboard.mpesaToday" :note="mockData.dashboard.mpesaShare" :icon="DeviceMobile" /><MetricCard label="Debts" :value="mockData.dashboard.debts" :note="`${mockData.dashboard.debtCustomers} customers`" :icon="Warning" warning /></div>
@@ -385,7 +516,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
     <div v-if="menuOpen" class="menu-layer" @click.self="closeMenu">
       <aside class="menu-drawer" aria-label="Shop navigation">
         <div class="drawer-heading"><div class="brand-lockup"><span class="brand-mark">C</span><strong>Duka Manager</strong></div><button class="drawer-close" aria-label="Close menu" @click="closeMenu"><Close :size="21" weight="regular" /></button></div>
-        <div class="drawer-profile"><div class="avatar">WK</div><div><strong>Wanjiku Kamau</strong><small>Corner Shop</small></div></div>
+        <div class="drawer-profile"><div class="avatar">{{ userInitials }}</div><div><strong>{{ userName }}</strong><small>{{ userShop }}</small></div></div>
         <p class="drawer-label">Shop menu</p>
         <button class="drawer-row" @click="navigate('dashboard')"><House :size="20" weight="regular" /><span>Dashboard</span><CaretRight :size="17" /></button>
         <button class="drawer-row" @click="navigate('sales')"><Receipt :size="20" weight="regular" /><span>Sales</span><CaretRight :size="17" /></button>
@@ -394,7 +525,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
         <button class="drawer-row" @click="navigate('stock')"><Package :size="20" weight="regular" /><span>Stock</span><CaretRight :size="17" /></button>
         <div class="drawer-divider"></div>
         <button class="drawer-row" @click="navigate('profile')"><User :size="20" weight="regular" /><span>Profile and settings</span><CaretRight :size="17" /></button>
-        <button class="drawer-logout" @click="navigate('login')"><SignOut :size="20" weight="regular" /><span>Log out</span></button>
+        <button class="drawer-logout" @click="logout"><SignOut :size="20" weight="regular" /><span>Log out</span></button>
       </aside>
     </div>
     <div v-if="toast" class="toast">{{ toast }}</div>
