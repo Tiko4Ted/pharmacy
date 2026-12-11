@@ -7,6 +7,7 @@ const publicStock = (row) => ({ id: row.id, productId: row.product_id, name: row
 const publicOrder = (row) => ({ id: row.id, productId: row.product_id, productName: row.product_name, supplierId: row.supplier_id, supplierName: row.supplier_name, supplierPhone: row.supplier_phone, quantity: Number(row.quantity), status: row.status, messageStatus: row.message_status, createdAt: row.created_at })
 
 const sendSupplierMessage = async ({ phone, message }) => {
+  if (phone && !/^\+?[0-9]{9,15}$/.test(phone)) return { status: 'no_recipient', reference: '' }
   const username = process.env.AFRICASTALKING_USERNAME
   const apiKey = process.env.AFRICASTALKING_API_KEY
   if (!phone || !username || !apiKey) return { status: 'not_configured', reference: '' }
