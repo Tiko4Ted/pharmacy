@@ -54,7 +54,7 @@ export default async function handler(req, res) {
       await sql`INSERT INTO duka_supplier_products (supplier_id, product_id, user_id) VALUES (${supplierId}, ${productId}, ${user.id}) ON CONFLICT DO NOTHING`
       const rows = await sql`INSERT INTO duka_supplier_supplies (id, user_id, supplier_id, product_id, description, quantity, unit_cost_cents, amount_cents) VALUES (${randomUUID()}, ${user.id}, ${supplierId}, ${productId}, ${description}, ${quantity}, ${unitCostCents}, ${amountCents}) RETURNING id, product_id, description, quantity, unit_cost_cents, amount_cents, created_at`
       await recordActivity(user.id, 'supplier_supply_recorded', { supplierId, amountCents }); const [summary] = await supplierSummaryQuery(user.id, supplierId)
-      return json(res, 201, { supply: publicSupply(rows[0]), supplier: publicSupplier(summary) })
+      return json(res, 201, { supply: publicSupply({ ...rows[0], product_name: product[0].name }), supplier: publicSupplier(summary) })
     }
     if (resource === 'products') {
       if (req.method === 'GET') {
