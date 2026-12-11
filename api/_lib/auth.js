@@ -112,6 +112,36 @@ export const ensureAuthSchema = async () => {
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_products_product_idx ON duka_supplier_products (product_id, user_id)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_supplies_supplier_created_idx ON duka_supplier_supplies (supplier_id, created_at DESC)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_payments_supplier_created_idx ON duka_supplier_payments (supplier_id, created_at DESC)`
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_inventory (
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES duka_products(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+      status TEXT NOT NULL DEFAULT 'Healthy',
+      shelf_location TEXT NOT NULL DEFAULT '',
+      reorder_level INTEGER NOT NULL DEFAULT 10 CHECK (reorder_level >= 0),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, product_id)
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_supplier_orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES duka_products(id) ON DELETE RESTRICT,
+      supplier_id TEXT REFERENCES duka_suppliers(id) ON DELETE SET NULL,
+      supplier_name TEXT NOT NULL DEFAULT '',
+      supplier_phone TEXT NOT NULL DEFAULT '',
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      status TEXT NOT NULL DEFAULT 'Placed',
+      message_status TEXT NOT NULL DEFAULT 'not_configured',
+      message_reference TEXT NOT NULL DEFAULT '',
+      message_body TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_user_created_idx ON duka_supplier_orders (user_id, created_at DESC)`
+  await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_product_created_idx ON duka_supplier_orders (product_id, created_at DESC)`
 }
 
 export const normalizePhone = (value = '') => {
