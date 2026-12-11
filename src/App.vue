@@ -116,6 +116,11 @@ const supplierPaymentMethod = ref('Cash')
 const supplierSupplyOpen = ref(false)
 const supplierSupplyDescription = ref('')
 const supplierSupplyAmount = ref('')
+const supplierSupplyProductId = ref('')
+const supplierSupplyQuantity = ref('')
+const supplierSupplyUnitCost = ref('')
+const productList = ref([])
+const newProductName = ref('')
 const supplierList = ref([])
 const supplierLoading = ref(false)
 const supplierError = ref('')
@@ -161,6 +166,27 @@ const loadSuppliers = async () => {
   } finally {
     supplierLoading.value = false
   }
+}
+
+const loadProducts = async () => {
+  try {
+    const response = await fetch('/api/products', { credentials: 'include' })
+    const payload = await response.json().catch(() => ({}))
+    if (response.ok) productList.value = payload.products
+  } catch { /* supplier screen reports its own save errors */ }
+}
+
+const createProduct = async () => {
+  supplierError.value = ''
+  try {
+    const response = await fetch('/api/products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ name: newProductName.value }) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to create product')
+    productList.value = [...productList.value, payload.product].sort((a, b) => a.name.localeCompare(b.name))
+    supplierSupplyProductId.value = payload.product.id
+    newProductName.value = ''
+    showToast('Product added')
+  } catch (error) { supplierError.value = error instanceof TypeError ? 'Unable to reach the product service.' : error.message }
 }
 
 const createSupplier = async () => {
@@ -364,6 +390,8 @@ const openSupplier = async (supplier) => {
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to load supplier')
     selectedSupplier.value = payload.supplier
+    await loadProducts()
+    supplierSupplyProductId.value = productList.value.find((product) => payload.supplier.products?.some?.((linked) => linked.id === product.id))?.id || productList.value[0]?.id || ''
     navigate('supplier-detail')
   } catch (error) {
     supplierError.value = error instanceof TypeError ? 'Unable to reach the supplier service.' : error.message
@@ -387,11 +415,11 @@ const recordSupplierPayment = async () => {
 const recordSupplierSupply = async () => {
   supplierError.value = ''
   try {
-    const response = await fetch(`/api/suppliers?supplierId=${encodeURIComponent(selectedSupplier.value.id)}&resource=supplies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ description: supplierSupplyDescription.value, amount: supplierSupplyAmount.value }) })
+    const response = await fetch(`/api/suppliers?supplierId=${encodeURIComponent(selectedSupplier.value.id)}&resource=supplies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ productId: supplierSupplyProductId.value, description: supplierSupplyDescription.value, quantity: supplierSupplyQuantity.value, unitCost: supplierSupplyUnitCost.value }) })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to record supply')
     selectedSupplier.value = { ...selectedSupplier.value, ...payload.supplier, supplies: [payload.supply, ...(selectedSupplier.value.supplies || [])] }
-    supplierSupplyDescription.value = ''; supplierSupplyAmount.value = ''; supplierSupplyOpen.value = false
+    supplierSupplyDescription.value = ''; supplierSupplyQuantity.value = ''; supplierSupplyUnitCost.value = ''; supplierSupplyOpen.value = false
     showToast('Supply recorded and balance updated')
   } catch (error) { supplierError.value = error instanceof TypeError ? 'Unable to reach the supplier service.' : error.message }
 }
@@ -573,7 +601,17 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'suppliers'" class="product-screen"><PageHeader title="Suppliers" :subtitle="`${supplierList.length} active suppliers`" placeholder="Search supplier or product..." v-model="search" @menu="toggleMenu" /><div class="metric-grid"><MetricCard label="Amount owed" :value="`KES ${(supplierList.reduce((sum, supplier) => sum + supplier.balanceCents, 0) / 100).toLocaleString('en-KE')}`" :note="`${supplierList.filter((supplier) => supplier.balanceCents > 0).length} suppliers`" :icon="Warning" warning /><MetricCard label="Suppliers" :value="supplierList.length" note="in your shop" :icon="Truck" /></div><p v-if="supplierError" class="form-error" role="alert">{{ supplierError }}</p><div v-if="supplierLoading" class="empty-state">Loading suppliers...</div><div v-else-if="!filteredSuppliers.length" class="empty-state">No suppliers yet. Add your first supplier to start tracking deliveries and payments.</div><div v-else class="list-card"><SaleRow v-for="supplier in filteredSuppliers" :key="supplier.id" :initials="supplier.initials" :name="supplier.name" :receipt="supplier.products || supplier.phone || 'Supplier'" :amount="supplier.balance" :badge="supplier.status" @click="openSupplier(supplier)" /></div></section>
 
-      <section v-else-if="currentScreen === 'supplier-detail'" class="product-screen"><AppHeader :title="selectedSupplier.name" :subtitle="selectedSupplier.products || selectedSupplier.phone || 'Supplier details'" @back="navigate('suppliers')" @menu="toggleMenu" /><div class="customer-detail-hero supplier-detail-hero"><div class="avatar avatar-large">{{ selectedSupplier.initials }}</div><div><span>Supplier balance owed</span><strong>{{ selectedSupplier.balance }}</strong><small>{{ selectedSupplier.status }}</small></div></div><p v-if="supplierError" class="form-error" role="alert">{{ supplierError }}</p><div class="detail-actions supplier-actions"><button class="primary-button" @click="supplierPaymentOpen = !supplierPaymentOpen"><CreditCard :size="18" /> Record supplier payment</button></div><div v-if="supplierPaymentOpen" class="payment-entry list-card"><label>Payment amount<input v-model="supplierPaymentAmount" inputmode="decimal" placeholder="e.g. 10000" /></label><label>Payment method<select v-model="supplierPaymentMethod"><option>Cash</option><option>M-Pesa</option><option>Bank transfer</option></select></label><button class="primary-button" @click="recordSupplierPayment">Update supplier balance</button></div><div class="section-heading"><h3>Supply history</h3><button @click="supplierSupplyOpen = !supplierSupplyOpen">Record supply</button></div><div v-if="supplierSupplyOpen" class="payment-entry list-card"><label>Description<input v-model="supplierSupplyDescription" placeholder="e.g. Pharmacy stock delivery" /></label><label>Total cost<input v-model="supplierSupplyAmount" inputmode="decimal" placeholder="e.g. 84000" /></label><button class="primary-button" @click="recordSupplierSupply">Save supply</button></div><div class="list-card ledger-list"><div v-for="supply in selectedSupplier.supplies" :key="supply.id" class="ledger-row"><div><strong>{{ supply.description }}</strong><small>{{ new Date(supply.createdAt).toLocaleDateString('en-GB') }}</small></div><strong class="debt">{{ supply.amount }}</strong></div><p v-if="!selectedSupplier.supplies?.length" class="empty-state">No supplies recorded yet.</p></div><div class="section-heading"><h3>Payment history</h3><span class="muted-caption">Partial payments retained</span></div><div class="list-card ledger-list"><div v-for="payment in selectedSupplier.payments" :key="payment.id" class="ledger-row"><div><strong>Supplier payment</strong><small>{{ new Date(payment.createdAt).toLocaleDateString('en-GB') }} · {{ payment.method }}</small></div><strong class="credit-paid">− {{ payment.amount }}</strong></div><p v-if="!selectedSupplier.payments?.length" class="empty-state">No payments recorded yet.</p></div></section>
+      <section v-else-if="currentScreen === 'supplier-detail'" class="product-screen">
+        <AppHeader :title="selectedSupplier.name" :subtitle="selectedSupplier.phone || 'Supplier details'" @back="navigate('suppliers')" @menu="toggleMenu" />
+        <div class="customer-detail-hero supplier-detail-hero"><div class="avatar avatar-large">{{ selectedSupplier.initials }}</div><div><span>Supplier balance owed</span><strong>{{ selectedSupplier.balance }}</strong><small>{{ selectedSupplier.status }}</small></div></div>
+        <p v-if="supplierError" class="form-error" role="alert">{{ supplierError }}</p>
+        <div class="detail-actions supplier-actions"><button class="primary-button" @click="supplierPaymentOpen = !supplierPaymentOpen"><CreditCard :size="18" /> Record supplier payment</button></div>
+        <div v-if="supplierPaymentOpen" class="payment-entry list-card"><label>Payment amount<input v-model="supplierPaymentAmount" inputmode="decimal" placeholder="e.g. 10000" /></label><label>Payment method<select v-model="supplierPaymentMethod"><option>Cash</option><option>M-Pesa</option><option>Bank transfer</option></select></label><button class="primary-button" @click="recordSupplierPayment">Update supplier balance</button></div>
+        <div class="section-heading"><h3>Supply history</h3><button @click="supplierSupplyOpen = !supplierSupplyOpen">Record supply</button></div>
+        <div v-if="supplierSupplyOpen" class="payment-entry list-card"><label>Product<select v-model="supplierSupplyProductId"><option value="" disabled>Select product</option><option v-for="product in productList" :key="product.id" :value="product.id">{{ product.name }}</option></select></label><label>New product name<input v-model.trim="newProductName" placeholder="e.g. Paracetamol 500mg" /></label><button class="text-button" @click="createProduct">Add product to catalogue</button><label>Description<input v-model="supplierSupplyDescription" placeholder="e.g. Pharmacy stock delivery" /></label><label>Quantity received<input v-model="supplierSupplyQuantity" inputmode="numeric" placeholder="e.g. 24" /></label><label>Unit cost<input v-model="supplierSupplyUnitCost" inputmode="decimal" placeholder="e.g. 350" /></label><button class="primary-button" @click="recordSupplierSupply">Save supply</button></div>
+        <div class="list-card ledger-list"><div v-for="supply in selectedSupplier.supplies" :key="supply.id" class="ledger-row"><div><strong>{{ supply.productName || supply.description }}</strong><small>{{ supply.quantity ? `${supply.quantity} units · ` : '' }}{{ new Date(supply.createdAt).toLocaleDateString('en-GB') }}</small></div><strong class="debt">{{ supply.amount }}</strong></div><p v-if="!selectedSupplier.supplies?.length" class="empty-state">No supplies recorded yet.</p></div>
+        <div class="section-heading"><h3>Payment history</h3><span class="muted-caption">Partial payments retained</span></div><div class="list-card ledger-list"><div v-for="payment in selectedSupplier.payments" :key="payment.id" class="ledger-row"><div><strong>Supplier payment</strong><small>{{ new Date(payment.createdAt).toLocaleDateString('en-GB') }} · {{ payment.method }}</small></div><strong class="credit-paid">− {{ payment.amount }}</strong></div><p v-if="!selectedSupplier.payments?.length" class="empty-state">No payments recorded yet.</p></div>
+      </section>
 
       <section v-else-if="currentScreen === 'add-supplier'" class="product-screen"><AppHeader title="Add Supplier" subtitle="New supplier record" @back="navigate('suppliers')" @menu="toggleMenu" /><label>Supplier name<input v-model.trim="newSupplierName" placeholder="e.g. Mediplus Pharmacy Wholesalers" :disabled="supplierLoading" /></label><label>Contact phone<input v-model.trim="newSupplierPhone" inputmode="tel" placeholder="+254 7XX XXX XXX" :disabled="supplierLoading" /></label><label>Products supplied<input v-model.trim="newSupplierProducts" placeholder="e.g. Medicines and medical supplies" :disabled="supplierLoading" /></label><label>Payment terms<select v-model="newSupplierTerms" :disabled="supplierLoading"><option>Cash on delivery</option><option>7 days credit</option><option>30 days credit</option></select></label><p v-if="supplierError" class="form-error" role="alert">{{ supplierError }}</p><button class="primary-button" :disabled="supplierLoading" @click="createSupplier">{{ supplierLoading ? 'Saving...' : 'Save supplier' }} <Check :size="18" /></button></section>
 

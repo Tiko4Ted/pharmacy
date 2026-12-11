@@ -63,6 +63,28 @@ export const ensureAuthSchema = async () => {
     )
   `
   await sql`
+    CREATE TABLE IF NOT EXISTS duka_products (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sku TEXT NOT NULL DEFAULT '',
+      unit TEXT NOT NULL DEFAULT 'unit',
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, name)
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_supplier_products (
+      supplier_id TEXT NOT NULL REFERENCES duka_suppliers(id) ON DELETE CASCADE,
+      product_id TEXT NOT NULL REFERENCES duka_products(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (supplier_id, product_id)
+    )
+  `
+  await sql`
     CREATE TABLE IF NOT EXISTS duka_supplier_supplies (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
@@ -72,6 +94,9 @@ export const ensureAuthSchema = async () => {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `
+  await sql`ALTER TABLE duka_supplier_supplies ADD COLUMN IF NOT EXISTS product_id TEXT REFERENCES duka_products(id)`
+  await sql`ALTER TABLE duka_supplier_supplies ADD COLUMN IF NOT EXISTS quantity INTEGER CHECK (quantity IS NULL OR quantity > 0)`
+  await sql`ALTER TABLE duka_supplier_supplies ADD COLUMN IF NOT EXISTS unit_cost_cents INTEGER CHECK (unit_cost_cents IS NULL OR unit_cost_cents > 0)`
   await sql`
     CREATE TABLE IF NOT EXISTS duka_supplier_payments (
       id TEXT PRIMARY KEY,
@@ -84,6 +109,7 @@ export const ensureAuthSchema = async () => {
     )
   `
   await sql`CREATE INDEX IF NOT EXISTS duka_suppliers_user_active_idx ON duka_suppliers (user_id, active, created_at DESC)`
+  await sql`CREATE INDEX IF NOT EXISTS duka_supplier_products_product_idx ON duka_supplier_products (product_id, user_id)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_supplies_supplier_created_idx ON duka_supplier_supplies (supplier_id, created_at DESC)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_payments_supplier_created_idx ON duka_supplier_payments (supplier_id, created_at DESC)`
 }

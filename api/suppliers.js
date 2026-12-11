@@ -2,7 +2,7 @@ import { cleanText, parseAmountCents, publicSupplier, randomUUID, recordActivity
 import { json, methodNotAllowed, readJson } from './_lib/http.js'
 
 const allowedMethods = new Set(['Cash', 'M-Pesa', 'Bank transfer'])
-const publicSupply = (row) => ({ id: row.id, description: row.description, amountCents: Number(row.amount_cents), amount: `KES ${(Number(row.amount_cents) / 100).toLocaleString('en-KE')}`, createdAt: row.created_at })
+const publicSupply = (row) => ({ id: row.id, productId: row.product_id || null, productName: row.product_name || null, description: row.description, quantity: row.quantity ? Number(row.quantity) : null, unitCostCents: row.unit_cost_cents ? Number(row.unit_cost_cents) : null, amountCents: Number(row.amount_cents), amount: `KES ${(Number(row.amount_cents) / 100).toLocaleString('en-KE')}`, createdAt: row.created_at })
 const publicPayment = (row) => ({ id: row.id, amountCents: Number(row.amount_cents), amount: `KES ${(Number(row.amount_cents) / 100).toLocaleString('en-KE')}`, method: row.method, note: row.note, createdAt: row.created_at })
 
 export default async function handler(req, res) {
@@ -28,11 +28,12 @@ export default async function handler(req, res) {
     const [supplier] = await supplierSummaryQuery(user.id, supplierId)
     if (!supplier) return json(res, 404, { error: 'Supplier not found' })
     if (!resource && req.method === 'GET') {
-      const [supplies, payments] = await Promise.all([
-        sql`SELECT id, description, amount_cents, created_at FROM duka_supplier_supplies WHERE supplier_id = ${supplierId} AND user_id = ${user.id} ORDER BY created_at DESC LIMIT 100`,
+      const [supplies, payments, products] = await Promise.all([
+        sql`SELECT x.id, x.description, x.product_id, p.name AS product_name, x.quantity, x.unit_cost_cents, x.amount_cents, x.created_at FROM duka_supplier_supplies x LEFT JOIN duka_products p ON p.id = x.product_id AND p.user_id = ${user.id} WHERE x.supplier_id = ${supplierId} AND x.user_id = ${user.id} ORDER BY x.created_at DESC LIMIT 100`,
         sql`SELECT id, amount_cents, method, note, created_at FROM duka_supplier_payments WHERE supplier_id = ${supplierId} AND user_id = ${user.id} ORDER BY created_at DESC LIMIT 100`,
+        sql`SELECT p.id, p.name, p.sku, p.unit FROM duka_supplier_products sp JOIN duka_products p ON p.id = sp.product_id WHERE sp.supplier_id = ${supplierId} AND sp.user_id = ${user.id} ORDER BY p.name ASC`,
       ])
-      return json(res, 200, { supplier: { ...publicSupplier(supplier), supplies: supplies.map(publicSupply), payments: payments.map(publicPayment) } })
+      return json(res, 200, { supplier: { ...publicSupplier(supplier), products: products.map((row) => ({ id: row.id, name: row.name, sku: row.sku, unit: row.unit })), supplies: supplies.map(publicSupply), payments: payments.map(publicPayment) } })
     }
     if (!resource && req.method === 'PATCH') {
       const body = await readJson(req); const name = cleanText(body.name, 120); const phone = cleanText(body.phone, 20); const products = cleanText(body.products, 240); const paymentTerms = cleanText(body.paymentTerms || 'Cash on delivery', 80); const active = typeof body.active === 'boolean' ? body.active : true
@@ -42,14 +43,32 @@ export default async function handler(req, res) {
       return json(res, 200, { supplier: publicSupplier(summary) })
     }
     if (resource === 'supplies') {
-      if (req.method === 'GET') return json(res, 200, { supplies: (await sql`SELECT id, description, amount_cents, created_at FROM duka_supplier_supplies WHERE supplier_id = ${supplierId} AND user_id = ${user.id} ORDER BY created_at DESC LIMIT 100`).map(publicSupply) })
+      if (req.method === 'GET') return json(res, 200, { supplies: (await sql`SELECT x.id, x.description, x.product_id, p.name AS product_name, x.quantity, x.unit_cost_cents, x.amount_cents, x.created_at FROM duka_supplier_supplies x LEFT JOIN duka_products p ON p.id = x.product_id AND p.user_id = ${user.id} WHERE x.supplier_id = ${supplierId} AND x.user_id = ${user.id} ORDER BY x.created_at DESC LIMIT 100`).map(publicSupply) })
       if (req.method !== 'POST') return methodNotAllowed(res, ['GET', 'POST'])
-      const body = await readJson(req); const description = cleanText(body.description, 160); const amountCents = parseAmountCents(body.amount)
+      const body = await readJson(req); const description = cleanText(body.description, 160); const productId = cleanText(body.productId, 80); const quantity = Number.parseInt(body.quantity, 10); const unitCostCents = parseAmountCents(body.unitCost); const amountCents = parseAmountCents(body.amount) || (Number.isSafeInteger(quantity) && quantity > 0 && unitCostCents ? quantity * unitCostCents : null)
       if (description.length < 2) return json(res, 400, { error: 'Describe the supply' })
+      if (!productId || !Number.isSafeInteger(quantity) || quantity <= 0 || !unitCostCents) return json(res, 400, { error: 'Select a product, quantity, and unit cost' })
       if (!amountCents) return json(res, 400, { error: 'Enter a valid supply cost' })
-      const rows = await sql`INSERT INTO duka_supplier_supplies (id, user_id, supplier_id, description, amount_cents) VALUES (${randomUUID()}, ${user.id}, ${supplierId}, ${description}, ${amountCents}) RETURNING id, description, amount_cents, created_at`
+      const product = await sql`SELECT id FROM duka_products WHERE id = ${productId} AND user_id = ${user.id} AND active = TRUE LIMIT 1`
+      if (!product[0]) return json(res, 400, { error: 'Product not found' })
+      await sql`INSERT INTO duka_supplier_products (supplier_id, product_id, user_id) VALUES (${supplierId}, ${productId}, ${user.id}) ON CONFLICT DO NOTHING`
+      const rows = await sql`INSERT INTO duka_supplier_supplies (id, user_id, supplier_id, product_id, description, quantity, unit_cost_cents, amount_cents) VALUES (${randomUUID()}, ${user.id}, ${supplierId}, ${productId}, ${description}, ${quantity}, ${unitCostCents}, ${amountCents}) RETURNING id, product_id, description, quantity, unit_cost_cents, amount_cents, created_at`
       await recordActivity(user.id, 'supplier_supply_recorded', { supplierId, amountCents }); const [summary] = await supplierSummaryQuery(user.id, supplierId)
       return json(res, 201, { supply: publicSupply(rows[0]), supplier: publicSupplier(summary) })
+    }
+    if (resource === 'products') {
+      if (req.method === 'GET') {
+        const rows = await sql`SELECT p.id, p.name, p.sku, p.unit, p.active, sp.created_at AS linked_at FROM duka_supplier_products sp JOIN duka_products p ON p.id = sp.product_id WHERE sp.supplier_id = ${supplierId} AND sp.user_id = ${user.id} ORDER BY p.name ASC`
+        return json(res, 200, { products: rows.map((row) => ({ id: row.id, name: row.name, sku: row.sku, unit: row.unit, active: row.active, linkedAt: row.linked_at })) })
+      }
+      if (req.method !== 'POST') return methodNotAllowed(res, ['GET', 'POST'])
+      const body = await readJson(req); const productId = cleanText(body.productId, 80)
+      if (!productId) return json(res, 400, { error: 'Product id is required' })
+      const product = await sql`SELECT id FROM duka_products WHERE id = ${productId} AND user_id = ${user.id} AND active = TRUE LIMIT 1`
+      if (!product[0]) return json(res, 404, { error: 'Product not found' })
+      await sql`INSERT INTO duka_supplier_products (supplier_id, product_id, user_id) VALUES (${supplierId}, ${productId}, ${user.id}) ON CONFLICT DO NOTHING`
+      await recordActivity(user.id, 'supplier_product_linked', { supplierId, productId })
+      return json(res, 201, { ok: true, supplierId, productId })
     }
     if (resource === 'payments') {
       if (req.method === 'GET') return json(res, 200, { payments: (await sql`SELECT id, amount_cents, method, note, created_at FROM duka_supplier_payments WHERE supplier_id = ${supplierId} AND user_id = ${user.id} ORDER BY created_at DESC LIMIT 100`).map(publicPayment) })
