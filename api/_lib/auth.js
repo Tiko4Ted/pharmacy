@@ -48,6 +48,44 @@ export const ensureAuthSchema = async () => {
     )
   `
   await sql`CREATE INDEX IF NOT EXISTS duka_account_activity_user_created_idx ON duka_account_activity (user_id, created_at DESC)`
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_suppliers (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      products TEXT NOT NULL DEFAULT '',
+      payment_terms TEXT NOT NULL DEFAULT 'Cash on delivery',
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, name)
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_supplier_supplies (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      supplier_id TEXT NOT NULL REFERENCES duka_suppliers(id) ON DELETE CASCADE,
+      description TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`
+    CREATE TABLE IF NOT EXISTS duka_supplier_payments (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+      supplier_id TEXT NOT NULL REFERENCES duka_suppliers(id) ON DELETE CASCADE,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      method TEXT NOT NULL DEFAULT 'Cash',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `
+  await sql`CREATE INDEX IF NOT EXISTS duka_suppliers_user_active_idx ON duka_suppliers (user_id, active, created_at DESC)`
+  await sql`CREATE INDEX IF NOT EXISTS duka_supplier_supplies_supplier_created_idx ON duka_supplier_supplies (supplier_id, created_at DESC)`
+  await sql`CREATE INDEX IF NOT EXISTS duka_supplier_payments_supplier_created_idx ON duka_supplier_payments (supplier_id, created_at DESC)`
 }
 
 export const normalizePhone = (value = '') => {
