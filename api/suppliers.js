@@ -1,5 +1,5 @@
-import { publicSupplier, randomUUID, recordActivity, requireUser, sql, supplierSummaryQuery, cleanText } from '../_lib/suppliers.js'
-import { json, methodNotAllowed, readJson } from '../_lib/http.js'
+import { cleanText, publicSupplier, randomUUID, recordActivity, requireUser, sql, supplierSummaryQuery } from './_lib/suppliers.js'
+import { json, methodNotAllowed, readJson } from './_lib/http.js'
 
 export default async function handler(req, res) {
   if (!['GET', 'POST'].includes(req.method)) return methodNotAllowed(res, ['GET', 'POST'])
@@ -27,7 +27,7 @@ export default async function handler(req, res) {
     }
   } catch (error) {
     if (error.statusCode === 413) return json(res, 413, { error: error.message })
-    console.error('suppliers.index failed', error)
+    console.error('suppliers.root failed', error)
     return json(res, 500, { error: 'Unable to manage suppliers' })
   }
 }
