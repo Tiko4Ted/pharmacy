@@ -360,7 +360,7 @@ const openSupplier = async (supplier) => {
   supplierError.value = ''
   supplierLoading.value = true
   try {
-    const response = await fetch(`/api/suppliers/${supplier.id}`, { credentials: 'include' })
+    const response = await fetch(`/api/suppliers?supplierId=${encodeURIComponent(supplier.id)}`, { credentials: 'include' })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to load supplier')
     selectedSupplier.value = payload.supplier
@@ -375,7 +375,7 @@ const openSupplier = async (supplier) => {
 const recordSupplierPayment = async () => {
   supplierError.value = ''
   try {
-    const response = await fetch(`/api/suppliers/${selectedSupplier.value.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ amount: supplierPaymentAmount.value, method: supplierPaymentMethod.value }) })
+    const response = await fetch(`/api/suppliers?supplierId=${encodeURIComponent(selectedSupplier.value.id)}&resource=payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ amount: supplierPaymentAmount.value, method: supplierPaymentMethod.value }) })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to record payment')
     selectedSupplier.value = { ...selectedSupplier.value, ...payload.supplier, payments: [payload.payment, ...(selectedSupplier.value.payments || [])] }
@@ -387,7 +387,7 @@ const recordSupplierPayment = async () => {
 const recordSupplierSupply = async () => {
   supplierError.value = ''
   try {
-    const response = await fetch(`/api/suppliers/${selectedSupplier.value.id}/supplies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ description: supplierSupplyDescription.value, amount: supplierSupplyAmount.value }) })
+    const response = await fetch(`/api/suppliers?supplierId=${encodeURIComponent(selectedSupplier.value.id)}&resource=supplies`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ description: supplierSupplyDescription.value, amount: supplierSupplyAmount.value }) })
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(payload.error || 'Unable to record supply')
     selectedSupplier.value = { ...selectedSupplier.value, ...payload.supplier, supplies: [payload.supply, ...(selectedSupplier.value.supplies || [])] }
