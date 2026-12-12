@@ -1,5 +1,5 @@
 import { normalizePhone } from './_lib/auth.js'
-import { cleanText, requireUser, sql, randomUUID, recordActivity } from './_lib/suppliers.js'
+import { cleanText, parseAmountCents, requireUser, sql, randomUUID, recordActivity } from './_lib/suppliers.js'
 import { json, methodNotAllowed, readJson } from './_lib/http.js'
 
 const publicProduct = (row) => ({ id: row.id, name: row.name, sku: row.sku, unit: row.unit, active: row.active, supplierCount: Number(row.supplier_count || 0) })
@@ -35,6 +35,27 @@ export default async function handler(req, res) {
       if (req.method === 'GET') {
         const rows = await sql`SELECT p.id, p.id AS product_id, p.name, p.sku, p.unit, COALESCE(i.quantity, 0) AS quantity, COALESCE(i.status, 'Healthy') AS status, COALESCE(i.shelf_location, '') AS shelf_location, COALESCE(i.reorder_level, 10) AS reorder_level, i.updated_at FROM duka_products p LEFT JOIN duka_inventory i ON i.product_id = p.id AND i.user_id = ${user.id} WHERE p.user_id = ${user.id} AND p.active = TRUE ORDER BY p.name ASC LIMIT 500`
         return json(res, 200, { stock: rows.map(publicStock) })
+      }
+      if (req.method === 'POST') {
+        const body = await readJson(req)
+        const productName = cleanText(body.productName, 140); const sku = cleanText(body.sku, 60); const unit = cleanText(body.unit || 'unit', 30); const quantity = Number.parseInt(body.quantity, 10); const reorderLevel = body.reorderLevel === undefined ? 10 : Number.parseInt(body.reorderLevel, 10); const shelfLocation = cleanText(body.shelfLocation, 80); const unitCostCents = body.unitCost ? parseAmountCents(body.unitCost) : null; const supplierId = cleanText(body.supplierId, 80)
+        if (productName.length < 2) return json(res, 400, { error: 'Enter the product name' })
+        if (!Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isSafeInteger(reorderLevel) || reorderLevel < 0) return json(res, 400, { error: 'Enter valid stock counts' })
+        let product = (await sql`SELECT id, name, sku, unit FROM duka_products WHERE user_id = ${user.id} AND LOWER(name) = LOWER(${productName}) LIMIT 1`)[0]
+        if (!product) {
+          const created = await sql`INSERT INTO duka_products (id, user_id, name, sku, unit) VALUES (${randomUUID()}, ${user.id}, ${productName}, ${sku}, ${unit}) RETURNING id, name, sku, unit`
+          product = created[0]
+        }
+        if (supplierId) {
+          const supplier = await sql`SELECT id FROM duka_suppliers WHERE id = ${supplierId} AND user_id = ${user.id} AND active = TRUE LIMIT 1`
+          if (!supplier[0]) return json(res, 404, { error: 'Supplier not found' })
+          await sql`INSERT INTO duka_supplier_products (supplier_id, product_id, user_id) VALUES (${supplierId}, ${product.id}, ${user.id}) ON CONFLICT DO NOTHING`
+          if (unitCostCents) await sql`INSERT INTO duka_supplier_supplies (id, user_id, supplier_id, product_id, description, quantity, unit_cost_cents, amount_cents) VALUES (${randomUUID()}, ${user.id}, ${supplierId}, ${product.id}, ${`Initial stock: ${product.name}`}, ${quantity}, ${unitCostCents}, ${quantity * unitCostCents})`
+        }
+        const status = cleanText(body.status || (quantity <= 0 ? 'Out of stock' : quantity <= reorderLevel ? 'Low' : 'Healthy'), 40)
+        const rows = await sql`INSERT INTO duka_inventory (user_id, product_id, quantity, status, shelf_location, reorder_level, updated_at) VALUES (${user.id}, ${product.id}, ${quantity}, ${status}, ${shelfLocation}, ${reorderLevel}, NOW()) ON CONFLICT (user_id, product_id) DO UPDATE SET quantity = duka_inventory.quantity + EXCLUDED.quantity, status = EXCLUDED.status, shelf_location = EXCLUDED.shelf_location, reorder_level = EXCLUDED.reorder_level, updated_at = NOW() RETURNING user_id, product_id, quantity, status, shelf_location, reorder_level, updated_at`
+        await recordActivity(user.id, 'stock_received', { productId: product.id, quantity })
+        return json(res, 201, { stock: publicStock({ ...rows[0], id: product.id, product_id: product.id, name: product.name, sku: product.sku, unit: product.unit }) })
       }
       if (req.method !== 'PATCH' || !productId) return json(res, 400, { error: 'Product id is required' })
       const body = await readJson(req); const quantity = Number.parseInt(body.quantity, 10); const reorderLevel = body.reorderLevel === undefined ? 10 : Number.parseInt(body.reorderLevel, 10); const status = cleanText(body.status || (quantity <= 0 ? 'Out of stock' : quantity <= reorderLevel ? 'Low' : 'Healthy'), 40); const shelfLocation = cleanText(body.shelfLocation, 80)

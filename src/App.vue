@@ -146,6 +146,16 @@ const orderOneTimeSupplierName = ref('')
 const orderOneTimeSupplierPhone = ref('')
 const orderLoading = ref(false)
 const orderError = ref('')
+const stockEntryProductName = ref('')
+const stockEntrySku = ref('')
+const stockEntryUnit = ref('pack')
+const stockEntryQuantity = ref('')
+const stockEntryUnitCost = ref('')
+const stockEntryShelf = ref('')
+const stockEntryReorder = ref('10')
+const stockEntrySupplierId = ref('')
+const stockEntryLoading = ref(false)
+const stockEntryError = ref('')
 const selectedSupplier = ref({ initials: 'UG', name: 'Unga Group Ltd', contact: 'Maize and wheat flour supplier', balance: 'KES 62,000', status: 'Owed', supplies: [{ date: '08 Dec 2026', description: 'Pharmacy stock delivery', total: 'KES 84,000' }, { date: '25 Nov 2026', description: 'Flour and wellness products', total: 'KES 36,500' }], payments: [{ date: '10 Dec 2026', method: 'M-Pesa', amount: 'KES 22,000' }, { date: '02 Dec 2026', method: 'Bank transfer', amount: 'KES 15,000' }] })
 
 const screens = [
@@ -169,6 +179,7 @@ const navigate = (screen) => {
   if (screen !== 'supplier-detail') supplierSupplyOpen.value = false
   if (screen === 'suppliers') loadSuppliers()
   if (screen === 'stock') { loadStock(); loadSuppliers() }
+  if (screen === 'add-stock') loadSuppliers()
   window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'auto' }))
 }
 
@@ -203,6 +214,17 @@ const loadStock = async () => {
     if (!response.ok) throw new Error(payload.error || 'Unable to load stock')
     stockList.value = payload.stock
   } catch (error) { stockError.value = error instanceof TypeError ? 'Unable to reach the stock service.' : error.message } finally { stockLoading.value = false }
+}
+
+const saveStockEntry = async () => {
+  stockEntryLoading.value = true; stockEntryError.value = ''
+  try {
+    const response = await fetch('/api/products?resource=stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ productName: stockEntryProductName.value, sku: stockEntrySku.value, unit: stockEntryUnit.value, quantity: stockEntryQuantity.value, unitCost: stockEntryUnitCost.value, shelfLocation: stockEntryShelf.value, reorderLevel: stockEntryReorder.value, supplierId: stockEntrySupplierId.value }) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to save stock entry')
+    stockEntryProductName.value = ''; stockEntrySku.value = ''; stockEntryQuantity.value = ''; stockEntryUnitCost.value = ''; stockEntryShelf.value = ''; stockEntrySupplierId.value = ''
+    showToast('Stock saved successfully'); navigate('stock')
+  } catch (error) { stockEntryError.value = error instanceof TypeError ? 'Unable to reach the stock service.' : error.message } finally { stockEntryLoading.value = false }
 }
 
 const beginStockEdit = (item) => { stockEditOpen.value = item.productId; stockEditQuantity.value = String(item.quantity); stockEditStatus.value = item.status; stockEditShelf.value = item.shelfLocation; stockEditReorder.value = String(item.reorderLevel) }
@@ -678,7 +700,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
         <template v-for="item in stockList" :key="`edit-${item.productId}`"><div v-if="stockEditOpen === item.productId" class="payment-entry list-card"><strong>Update {{ item.name }}</strong><label>Remaining quantity<input v-model="stockEditQuantity" inputmode="numeric" /></label><label>Status<select v-model="stockEditStatus"><option>Healthy</option><option>Low</option><option>Out of stock</option></select></label><label>Shelf location (optional)<input v-model="stockEditShelf" placeholder="e.g. Shelf A3" /></label><label>Reorder level<input v-model="stockEditReorder" inputmode="numeric" /></label><button class="primary-button" @click="updateStock(item)">Save inventory</button></div></template>
         <template v-for="item in stockList" :key="`order-${item.productId}`"><div v-if="orderOpen === item.productId" class="payment-entry list-card"><strong>Order {{ item.name }}</strong><label>Quantity to order<input v-model="orderQuantity" inputmode="numeric" placeholder="e.g. 24" /></label><label>Supplier<select v-model="orderSupplierMode"><option value="existing">Existing supplier</option><option value="new">New supplier (save to list)</option><option value="one-time">One-time supplier</option></select></label><label v-if="orderSupplierMode === 'existing'">Choose supplier<select v-model="orderSupplierId"><option value="" disabled>Select supplier</option><option v-for="supplier in supplierList" :key="supplier.id" :value="supplier.id">{{ supplier.name }} · {{ supplier.phone || 'No phone' }}</option></select></label><template v-if="orderSupplierMode === 'new'"><label>Supplier name<input v-model="orderNewSupplierName" /></label><label>Supplier phone<input v-model="orderNewSupplierPhone" inputmode="tel" /></label></template><template v-if="orderSupplierMode === 'one-time'"><label>Contact name (optional)<input v-model="orderOneTimeSupplierName" /></label><label>Contact phone (optional)<input v-model="orderOneTimeSupplierPhone" inputmode="tel" /></label></template><p v-if="orderError" class="form-error" role="alert">{{ orderError }}</p><button class="primary-button" :disabled="orderLoading" @click="placeOrder(item)">{{ orderLoading ? 'Placing...' : 'Place order' }} <Check :size="18" /></button></div></template>
       </section>
-      <section v-else-if="currentScreen === 'add-stock'" class="product-screen"><AppHeader title="Stock In" subtitle="Record incoming stock" @back="navigate('stock')" @menu="toggleMenu" /><FormField label="Product name" placeholder="e.g. Paracetamol 500mg" /><FormField label="Quantity received" placeholder="e.g. 24 packs" /><FormField label="Cost per pack" placeholder="e.g. KES 35" /><button class="customer-picker">Supplier <span>Mediplus Pharmacy Wholesalers</span><CaretRight :size="18" /></button><button class="primary-button" @click="navigate('stock')">Save stock entry</button></section>
+      <section v-else-if="currentScreen === 'add-stock'" class="product-screen"><AppHeader title="Stock In" subtitle="Record incoming stock" @back="navigate('stock')" @menu="toggleMenu" /><label>Product name<input v-model.trim="stockEntryProductName" placeholder="e.g. Paracetamol 500mg" :disabled="stockEntryLoading" /></label><label>SKU (optional)<input v-model.trim="stockEntrySku" placeholder="e.g. PCM-500" :disabled="stockEntryLoading" /></label><label>Unit<select v-model="stockEntryUnit" :disabled="stockEntryLoading"><option>pack</option><option>piece</option><option>bottle</option><option>box</option><option>dose</option></select></label><label>Quantity received<input v-model="stockEntryQuantity" inputmode="numeric" placeholder="e.g. 24" :disabled="stockEntryLoading" /></label><label>Cost per unit (optional)<input v-model="stockEntryUnitCost" inputmode="decimal" placeholder="e.g. 35" :disabled="stockEntryLoading" /></label><label>Shelf location (optional)<input v-model.trim="stockEntryShelf" placeholder="e.g. Shelf A3" :disabled="stockEntryLoading" /></label><label>Reorder level<input v-model="stockEntryReorder" inputmode="numeric" :disabled="stockEntryLoading" /></label><label>Supplier (optional)<select v-model="stockEntrySupplierId" :disabled="stockEntryLoading"><option value="">No supplier / one-time stock</option><option v-for="supplier in supplierList" :key="supplier.id" :value="supplier.id">{{ supplier.name }}</option></select></label><p v-if="stockEntryError" class="form-error" role="alert">{{ stockEntryError }}</p><button class="primary-button" :disabled="stockEntryLoading" @click="saveStockEntry">{{ stockEntryLoading ? 'Saving...' : 'Save stock entry' }} <Check :size="18" /></button></section>
     </main>
 
     <button v-if="currentScreen === 'dashboard'" class="home-fab" aria-label="Record a sale" @click="navigate('new-sale')"><ShoppingCart :size="21" weight="bold" /><span>Record sale</span></button>
