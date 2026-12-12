@@ -156,6 +156,7 @@ const stockEntryReorder = ref('10')
 const stockEntrySupplierId = ref('')
 const stockEntryLoading = ref(false)
 const stockEntryError = ref('')
+const seedLoading = ref(false)
 const selectedSupplier = ref({ initials: 'UG', name: 'Unga Group Ltd', contact: 'Maize and wheat flour supplier', balance: 'KES 62,000', status: 'Owed', supplies: [{ date: '08 Dec 2026', description: 'Pharmacy stock delivery', total: 'KES 84,000' }, { date: '25 Nov 2026', description: 'Flour and wellness products', total: 'KES 36,500' }], payments: [{ date: '10 Dec 2026', method: 'M-Pesa', amount: 'KES 22,000' }, { date: '02 Dec 2026', method: 'Bank transfer', amount: 'KES 15,000' }] })
 
 const screens = [
@@ -214,6 +215,17 @@ const loadStock = async () => {
     if (!response.ok) throw new Error(payload.error || 'Unable to load stock')
     stockList.value = payload.stock
   } catch (error) { stockError.value = error instanceof TypeError ? 'Unable to reach the stock service.' : error.message } finally { stockLoading.value = false }
+}
+
+const seedSampleData = async () => {
+  seedLoading.value = true; stockError.value = ''
+  try {
+    const response = await fetch('/api/products?resource=seed', { method: 'POST', credentials: 'include' })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to load sample data')
+    await loadStock(); await loadSuppliers()
+    showToast(`${payload.stockSeeded} pharmacy stock items loaded`)
+  } catch (error) { stockError.value = error instanceof TypeError ? 'Unable to reach the sample data service.' : error.message } finally { seedLoading.value = false }
 }
 
 const saveStockEntry = async () => {
@@ -694,6 +706,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'stock'" class="product-screen">
         <PageHeader title="Stock" :subtitle="`${stockList.length} products`" placeholder="Search product..." v-model="search" @menu="toggleMenu" />
+        <button class="text-button" :disabled="seedLoading" @click="seedSampleData">{{ seedLoading ? 'Loading sample data...' : 'Load pharmacy sample data' }}</button>
         <div class="metric-grid"><MetricCard label="Products" :value="stockList.length" note="in your catalogue" :icon="Box" /><MetricCard label="Low stock" :value="stockList.filter((item) => item.quantity <= item.reorderLevel).length" note="restock soon" :icon="Warning" warning /></div>
         <p v-if="stockError" class="form-error" role="alert">{{ stockError }}</p><div v-if="stockLoading" class="empty-state">Loading stock...</div><div v-else-if="!stockList.length" class="empty-state">No products yet. Add a product when recording a supplier order.</div>
         <div v-else class="list-card"><div v-for="item in stockList.filter((row) => `${row.name} ${row.sku} ${row.shelfLocation}`.toLowerCase().includes(search.toLowerCase()))" :key="item.productId" class="customer-row stock-row"><div class="avatar">{{ item.name.slice(0, 2).toUpperCase() }}</div><div class="row-main"><strong>{{ item.name }}</strong><small>{{ item.quantity }} {{ item.unit }} remaining · {{ item.shelfLocation || 'Shelf not assigned' }}</small><small class="status" :class="{ overdue: item.status === 'Out of stock', owing: item.status === 'Low' }">{{ item.status }}</small></div><div class="row-actions"><button @click="beginStockEdit(item)">Edit</button><button @click="beginOrder(item)">Order</button></div></div></div>

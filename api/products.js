@@ -31,6 +31,47 @@ export default async function handler(req, res) {
     const resource = cleanText(req.query?.resource, 20)
     const productId = cleanText(req.query?.productId, 80)
 
+    if (resource === 'seed') {
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
+      const supplierSpecs = [
+        { name: 'Mediplus Pharmacy Wholesalers', phone: '+254711200101', terms: '30 days credit' },
+        { name: 'Laborex Kenya', phone: '+254711200102', terms: '14 days credit' },
+        { name: 'Surgipharm East Africa', phone: '+254711200103', terms: 'Cash on delivery' },
+      ]
+      const productSpecs = [
+        { name: 'Paracetamol 500mg', sku: 'PCM-500', unit: 'pack', quantity: 42, reorder: 12, shelf: 'Shelf A1', cost: '35', supplier: 0 },
+        { name: 'Amoxicillin 500mg', sku: 'AMX-500', unit: 'pack', quantity: 18, reorder: 8, shelf: 'Shelf A2', cost: '180', supplier: 0 },
+        { name: 'ORS Sachets', sku: 'ORS-001', unit: 'pack', quantity: 30, reorder: 10, shelf: 'Shelf B1', cost: '25', supplier: 1 },
+        { name: 'Artemether-Lumefantrine 20/120mg', sku: 'ALU-20120', unit: 'pack', quantity: 14, reorder: 6, shelf: 'Shelf B2', cost: '240', supplier: 1 },
+        { name: 'Omeprazole 20mg', sku: 'OMP-020', unit: 'pack', quantity: 26, reorder: 8, shelf: 'Shelf C1', cost: '95', supplier: 0 },
+        { name: 'Cetirizine 10mg', sku: 'CTZ-010', unit: 'pack', quantity: 9, reorder: 10, shelf: 'Shelf C2', cost: '60', supplier: 2 },
+        { name: 'Depo-Provera Injection', sku: 'DPO-150', unit: 'dose', quantity: 5, reorder: 4, shelf: 'Fridge 1', cost: '450', supplier: 2 },
+        { name: 'Vitamin C 500mg', sku: 'VTC-500', unit: 'pack', quantity: 34, reorder: 10, shelf: 'Shelf D1', cost: '110', supplier: 1 },
+      ]
+      const suppliers = []
+      for (const spec of supplierSpecs) {
+        let row = (await sql`SELECT id, name FROM duka_suppliers WHERE user_id = ${user.id} AND LOWER(name) = LOWER(${spec.name}) LIMIT 1`)[0]
+        if (!row) row = (await sql`INSERT INTO duka_suppliers (id, user_id, name, phone, products, payment_terms) VALUES (${randomUUID()}, ${user.id}, ${spec.name}, ${spec.phone}, 'Pharmacy products', ${spec.terms}) RETURNING id, name`)[0]
+        suppliers.push(row)
+      }
+      let stockSeeded = 0; let productsCreated = 0
+      for (const spec of productSpecs) {
+        let product = (await sql`SELECT id, name, sku, unit FROM duka_products WHERE user_id = ${user.id} AND LOWER(name) = LOWER(${spec.name}) LIMIT 1`)[0]
+        if (!product) { product = (await sql`INSERT INTO duka_products (id, user_id, name, sku, unit) VALUES (${randomUUID()}, ${user.id}, ${spec.name}, ${spec.sku}, ${spec.unit}) RETURNING id, name, sku, unit`)[0]; productsCreated += 1 }
+        const supplier = suppliers[spec.supplier]
+        await sql`INSERT INTO duka_supplier_products (supplier_id, product_id, user_id) VALUES (${supplier.id}, ${product.id}, ${user.id}) ON CONFLICT DO NOTHING`
+        const inventory = await sql`SELECT product_id FROM duka_inventory WHERE user_id = ${user.id} AND product_id = ${product.id} LIMIT 1`
+        if (!inventory[0]) {
+          const costCents = parseAmountCents(spec.cost)
+          await sql`INSERT INTO duka_inventory (user_id, product_id, quantity, status, shelf_location, reorder_level) VALUES (${user.id}, ${product.id}, ${spec.quantity}, ${spec.quantity <= spec.reorder ? 'Low' : 'Healthy'}, ${spec.shelf}, ${spec.reorder})`
+          await sql`INSERT INTO duka_supplier_supplies (id, user_id, supplier_id, product_id, description, quantity, unit_cost_cents, amount_cents) VALUES (${randomUUID()}, ${user.id}, ${supplier.id}, ${product.id}, ${`Opening stock: ${product.name}`}, ${spec.quantity}, ${costCents}, ${spec.quantity * costCents})`
+          stockSeeded += 1
+        }
+      }
+      await recordActivity(user.id, 'pharmacy_sample_data_loaded', { suppliers: suppliers.length, productsCreated, stockSeeded })
+      return json(res, 201, { ok: true, suppliersAdded: suppliers.length, productsCreated, stockSeeded })
+    }
+
     if (resource === 'stock') {
       if (req.method === 'GET') {
         const rows = await sql`SELECT p.id, p.id AS product_id, p.name, p.sku, p.unit, COALESCE(i.quantity, 0) AS quantity, COALESCE(i.status, 'Healthy') AS status, COALESCE(i.shelf_location, '') AS shelf_location, COALESCE(i.reorder_level, 10) AS reorder_level, i.updated_at FROM duka_products p LEFT JOIN duka_inventory i ON i.product_id = p.id AND i.user_id = ${user.id} WHERE p.user_id = ${user.id} AND p.active = TRUE ORDER BY p.name ASC LIMIT 500`
