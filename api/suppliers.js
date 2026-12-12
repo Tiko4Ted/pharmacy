@@ -1,11 +1,13 @@
 import { cleanText, parseAmountCents, publicSupplier, randomUUID, recordActivity, requireUser, sql, supplierSummaryQuery } from './_lib/suppliers.js'
 import { json, methodNotAllowed, readJson } from './_lib/http.js'
+import customerHandler from './_lib/customers.js'
 
 const allowedMethods = new Set(['Cash', 'M-Pesa', 'Bank transfer'])
 const publicSupply = (row) => ({ id: row.id, productId: row.product_id || null, productName: row.product_name || null, description: row.description, quantity: row.quantity ? Number(row.quantity) : null, unitCostCents: row.unit_cost_cents ? Number(row.unit_cost_cents) : null, amountCents: Number(row.amount_cents), amount: `KES ${(Number(row.amount_cents) / 100).toLocaleString('en-KE')}`, createdAt: row.created_at })
 const publicPayment = (row) => ({ id: row.id, amountCents: Number(row.amount_cents), amount: `KES ${(Number(row.amount_cents) / 100).toLocaleString('en-KE')}`, method: row.method, note: row.note, createdAt: row.created_at })
 
 export default async function handler(req, res) {
+  if (req.query?.customerApi === '1') return customerHandler(req, res)
   if (!['GET', 'POST', 'PATCH'].includes(req.method)) return methodNotAllowed(res, ['GET', 'POST', 'PATCH'])
   try {
     const user = await requireUser(req, res)

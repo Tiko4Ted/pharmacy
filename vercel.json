@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/api/customers", "destination": "/api/suppliers?customerApi=1" }
+  ]
+}
