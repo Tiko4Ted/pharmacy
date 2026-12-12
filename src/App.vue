@@ -59,6 +59,13 @@ const notificationSettings = ref({ smsReminders: true, familyPlanningReminders: 
 const activities = ref([])
 const debtPaymentOpen = ref(false)
 const debtPaymentAmount = ref('')
+const debtPaymentLoading = ref(false)
+const customerList = ref([])
+const customerLoading = ref(false)
+const customerError = ref('')
+const customerForm = ref({ fullName: '', phone: '', location: '', creditCustomer: false, familyPlanning: false, nextFamilyPlanningDate: '', smsReminders: true })
+const customerSaveLoading = ref(false)
+const customerSaveError = ref('')
 const familyPlanningDate = ref('2026-12-18')
 const scheduleVisitOpen = ref(false)
 const scheduleDate = ref('2026-12-18')
@@ -178,10 +185,21 @@ const navigate = (screen) => {
   if (screen !== 'customer-detail') debtPaymentOpen.value = false
   if (screen !== 'supplier-detail') supplierPaymentOpen.value = false
   if (screen !== 'supplier-detail') supplierSupplyOpen.value = false
+  if (screen === 'customers') loadCustomers()
   if (screen === 'suppliers') loadSuppliers()
   if (screen === 'stock') { loadStock(); loadSuppliers() }
   if (screen === 'add-stock') loadSuppliers()
   window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+}
+
+const loadCustomers = async () => {
+  customerLoading.value = true; customerError.value = ''
+  try {
+    const response = await fetch(`/api/customers?filter=${encodeURIComponent(customerFilter.value)}&limit=100`, { credentials: 'include' })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to load customers')
+    customerList.value = payload.customers || []
+  } catch (error) { customerError.value = error instanceof TypeError ? 'Unable to reach the customer service.' : error.message } finally { customerLoading.value = false }
 }
 
 const loadSuppliers = async () => {
@@ -463,12 +481,17 @@ const createAccount = async () => {
 
 onMounted(loadSession)
 
-const openCustomer = (row) => {
-  selectedCustomer.value = { initials: row[0], name: row[1], contact: row[2], balance: row[3], status: row[4], familyPlanning: isFamilyPlanning(row), nextReminder: '18 Dec 2026', visits: selectedCustomer.value.visits }
-  showAllVisits.value = false
-  openVisitNote.value = null
-  scheduleDate.value = '2026-12-18'
-  navigate('customer-detail')
+const openCustomer = async (customer) => {
+  customerError.value = ''
+  try {
+    const response = await fetch(`/api/customers?customerId=${encodeURIComponent(customer.id)}`, { credentials: 'include' })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to load customer')
+    const detail = payload.customer
+    selectedCustomer.value = { id: detail.id, initials: detail.initials, name: detail.fullName, contact: [detail.phone, detail.location].filter(Boolean).join(' · '), balance: detail.balance, status: detail.status, familyPlanning: detail.familyPlanning, nextReminder: formatDate(detail.nextFamilyPlanningDate), visits: payload.visits || [], debtEntries: payload.debtEntries || [] }
+    showAllVisits.value = false; openVisitNote.value = null; scheduleDate.value = detail.nextFamilyPlanningDate || ''
+    navigate('customer-detail')
+  } catch (error) { customerError.value = error instanceof TypeError ? 'Unable to reach the customer service.' : error.message }
 }
 
 const openSupplier = async (supplier) => {
@@ -514,15 +537,15 @@ const recordSupplierSupply = async () => {
 }
 
 const isFamilyPlanning = (row) => ['Otieno Odhiambo', 'Aisha Mohamed'].includes(row[1])
-const setCustomerFilter = (filter) => { customerFilter.value = filter }
+const setCustomerFilter = (filter) => { customerFilter.value = filter; loadCustomers() }
 const toggleVisitNote = (index) => { openVisitNote.value = openVisitNote.value === index ? null : index }
 const formatDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not scheduled'
-const scheduleFamilyPlanningVisit = () => {
-  if (!scheduleDate.value) return
-  selectedCustomer.value.nextReminder = formatDate(scheduleDate.value)
-  selectedCustomer.value.visits = [...selectedCustomer.value.visits.filter((visit) => visit.status !== 'Scheduled'), { date: formatDate(scheduleDate.value), label: 'Upcoming', status: 'Scheduled', notes: '' }]
-  scheduleVisitOpen.value = false
-  showToast('Family planning date scheduled')
+const scheduleFamilyPlanningVisit = async () => {
+  if (!scheduleDate.value || !selectedCustomer.value.id) return
+  const response = await fetch(`/api/customers?customerId=${encodeURIComponent(selectedCustomer.value.id)}&resource=visits`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ date: scheduleDate.value, status: 'Scheduled' }) })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) return showToast(payload.error || 'Unable to schedule visit')
+  selectedCustomer.value.nextReminder = formatDate(scheduleDate.value); selectedCustomer.value.visits = [payload.visit, ...selectedCustomer.value.visits.filter((visit) => visit.status !== 'Scheduled')]; scheduleVisitOpen.value = false; showToast('Family planning date scheduled')
 }
 
 const toggleMenu = () => { menuOpen.value = !menuOpen.value }
@@ -534,18 +557,30 @@ const showToast = (message) => {
   showToast.timer = window.setTimeout(() => { toast.value = '' }, 2400)
 }
 
-const recordDebtPayment = () => {
-  if (!debtPaymentAmount.value) return
-  selectedCustomer.value.balance = 'KES 2,700'
-  selectedCustomer.value.status = 'Owing'
-  debtPaymentAmount.value = ''
-  debtPaymentOpen.value = false
-  showToast('Debt payment recorded and balance updated')
+const recordDebtPayment = async () => {
+  if (!debtPaymentAmount.value || debtPaymentLoading.value || !selectedCustomer.value.id) return
+  debtPaymentLoading.value = true
+  try {
+    const response = await fetch(`/api/customers?customerId=${encodeURIComponent(selectedCustomer.value.id)}&resource=payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ amount: debtPaymentAmount.value }) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to record debt payment')
+    selectedCustomer.value.balance = payload.customer.balance; selectedCustomer.value.status = payload.customer.status; selectedCustomer.value.debtEntries = [payload.payment, ...(selectedCustomer.value.debtEntries || [])]; debtPaymentAmount.value = ''; debtPaymentOpen.value = false; showToast('Debt payment recorded and balance updated')
+  } catch (error) { showToast(error instanceof TypeError ? 'Unable to reach the customer service.' : error.message) } finally { debtPaymentLoading.value = false }
 }
 
-const filteredCustomers = computed(() => {
-  return mockData.customers.filter((row) => row.join(' ').toLowerCase().includes(search.value.toLowerCase())).filter((row) => customerFilter.value === 'all' || isFamilyPlanning(row))
-})
+const saveCustomer = async () => {
+  if (customerSaveLoading.value) return
+  customerSaveLoading.value = true; customerSaveError.value = ''
+  try {
+    const response = await fetch('/api/customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(customerForm.value) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || 'Unable to save customer')
+    customerForm.value = { fullName: '', phone: '', location: '', creditCustomer: false, familyPlanning: false, nextFamilyPlanningDate: '', smsReminders: true }
+    await loadCustomers(); showToast('Customer saved successfully'); navigate('customers')
+  } catch (error) { customerSaveError.value = error instanceof TypeError ? 'Unable to reach the customer service.' : error.message } finally { customerSaveLoading.value = false }
+}
+
+const filteredCustomers = computed(() => customerList.value.filter((customer) => `${customer.fullName} ${customer.phone} ${customer.location}`.toLowerCase().includes(search.value.toLowerCase())))
 
 const filteredStock = computed(() => {
   return mockData.stock.filter((row) => row.join(' ').toLowerCase().includes(search.value.toLowerCase()))
@@ -682,11 +717,11 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'payment-received'" class="auth-screen payment-screen"><div class="success-mark"><Check :size="40" /></div><h1>Payment received</h1><strong class="payment-amount">KES 800</strong><p>M-Pesa · Receipt #RC-2049 · 4:32 PM</p><div class="receipt-card"><ReceiptLine label="Paracetamol 500mg × 2" amount="KES 100" /><ReceiptLine label="ORS Sachets × 1" amount="KES 70" /><ReceiptLine label="Vitamin C 500mg × 6" amount="KES 630" /><hr /><ReceiptLine label="Customer" amount="Walk-in customer" /><ReceiptLine label="Total paid" amount="KES 800" strong /></div><button class="primary-button" @click="navigate('dashboard')">Back to dashboard</button></section>
 
-      <section v-else-if="currentScreen === 'customers'" class="product-screen"><PageHeader title="Customers" subtitle="128 customers" placeholder="Search name or phone..." v-model="search" @menu="toggleMenu" /><div class="filter-row"><button :class="{ active: customerFilter === 'all' }" @click="setCustomerFilter('all')">All</button><button :class="{ active: customerFilter === 'family-planning' }" @click="setCustomerFilter('family-planning')">Family planning (12)</button><button>With credit (23)</button><button>Top buyers</button></div><div class="list-card"><button v-for="row in filteredCustomers" :key="row[1]" class="customer-row customer-button" @click="openCustomer(row)"><div class="avatar">{{ row[0] }}</div><div class="row-main"><strong>{{ row[1] }}</strong><small>{{ row[2] }}</small><small v-if="isFamilyPlanning(row)" class="reminder-label">Family planning client</small></div><div class="row-side"><strong :class="{ debt: row[4] !== 'Cleared' }">{{ row[3] }}</strong><small :class="statusClass(row[4])">{{ row[4] }}</small></div><CaretRight :size="17" /></button></div></section>
+      <section v-else-if="currentScreen === 'customers'" class="product-screen"><PageHeader title="Customers" :subtitle="`${customerList.length} customers`" placeholder="Search name or phone..." v-model="search" @menu="toggleMenu" /><div class="filter-row"><button :class="{ active: customerFilter === 'all' }" @click="setCustomerFilter('all')">All</button><button :class="{ active: customerFilter === 'family-planning' }" @click="setCustomerFilter('family-planning')">Family planning</button><button :class="{ active: customerFilter === 'credit' }" @click="setCustomerFilter('credit')">With credit</button><button :class="{ active: customerFilter === 'top-buyers' }" @click="setCustomerFilter('top-buyers')">Top buyers</button></div><p v-if="customerError" class="form-error" role="alert">{{ customerError }}</p><div v-if="customerLoading" class="empty-state">Loading customers...</div><div v-else-if="!filteredCustomers.length" class="empty-state">No customers match this view.</div><div v-else class="list-card"><button v-for="customer in filteredCustomers" :key="customer.id" class="customer-row customer-button" @click="openCustomer(customer)"><div class="avatar">{{ customer.initials }}</div><div class="row-main"><strong>{{ customer.fullName }}</strong><small>{{ [customer.phone, customer.location].filter(Boolean).join(' · ') || 'No contact details' }}</small><small v-if="customer.familyPlanning" class="reminder-label">Family planning client</small></div><div class="row-side"><strong :class="{ debt: customer.balanceCents > 0 }">{{ customer.balance }}</strong><small :class="statusClass(customer.status)">{{ customer.status }}</small></div><CaretRight :size="17" /></button></div></section>
 
-      <section v-else-if="currentScreen === 'customer-detail'" class="product-screen"><AppHeader :title="selectedCustomer.name" :subtitle="selectedCustomer.contact" @back="navigate('customers')" @menu="toggleMenu" /><div class="customer-detail-hero"><div class="avatar avatar-large">{{ selectedCustomer.initials }}</div><div><span>Current debt balance</span><strong>{{ selectedCustomer.balance }}</strong><small>{{ selectedCustomer.status }}</small></div></div><div class="detail-actions"><button class="primary-button" @click="debtPaymentOpen = !debtPaymentOpen"><CreditCard :size="18" /> Record debt payment</button></div><div v-if="debtPaymentOpen" class="payment-entry list-card"><label>Payment amount<input v-model="debtPaymentAmount" placeholder="e.g. KES 1,500" /></label><button class="primary-button" @click="recordDebtPayment">Update balance</button></div><div v-if="selectedCustomer.familyPlanning" class="reminder-card"><div><strong>Family planning client</strong><small>Next appointment: {{ selectedCustomer.nextReminder }}</small></div><span class="status cleared">Reminders on</span></div><div v-if="selectedCustomer.familyPlanning" class="visit-card"><div class="section-heading"><h3>Family planning visits</h3><button @click="scheduleVisitOpen = !scheduleVisitOpen"><CalendarBlank :size="16" /> Schedule new date</button></div><div v-if="scheduleVisitOpen" class="schedule-entry"><label>Next visit date<input v-model="scheduleDate" type="date" /></label><button class="primary-button" @click="scheduleFamilyPlanningVisit">Save date</button></div><div class="visit-list"> <div v-for="(visit, index) in visibleVisits" :key="`${visit.date}-${index}`" class="visit-row"><span class="visit-number">{{ index + 1 }}</span><div class="visit-main"><strong>{{ visit.label }}</strong><small>{{ visit.date }} · {{ visit.status }}</small><button v-if="visit.notes" class="notes-button" @click="toggleVisitNote(index)">Read notes</button><p v-if="visit.notes && openVisitNote === index" class="visit-note">{{ visit.notes }}</p></div></div></div><button v-if="selectedCustomer.visits.length > 3" class="show-more-button" @click="showAllVisits = !showAllVisits">{{ showAllVisits ? 'Show fewer visits' : `Show all ${selectedCustomer.visits.length} visits` }}</button></div><div class="section-heading"><h3>Debt history</h3><span class="muted-caption">Balance updates automatically</span></div><div class="list-card ledger-list"><div class="ledger-row"><div><strong>Debt payment</strong><small>06 Dec 2026 · M-Pesa</small></div><strong class="credit-paid">− KES 1,000</strong></div><div class="ledger-row"><div><strong>Credit sale</strong><small>02 Dec 2026 · Receipt #RC-2038</small></div><strong class="debt">+ KES 5,200</strong></div><div class="ledger-row"><div><strong>Debt payment</strong><small>28 Nov 2026 · Cash</small></div><strong class="credit-paid">− KES 2,000</strong></div></div></section>
+      <section v-else-if="currentScreen === 'customer-detail'" class="product-screen"><AppHeader :title="selectedCustomer.name" :subtitle="selectedCustomer.contact" @back="navigate('customers')" @menu="toggleMenu" /><div class="customer-detail-hero"><div class="avatar avatar-large">{{ selectedCustomer.initials }}</div><div><span>Current debt balance</span><strong>{{ selectedCustomer.balance }}</strong><small>{{ selectedCustomer.status }}</small></div></div><div class="detail-actions"><button class="primary-button" @click="debtPaymentOpen = !debtPaymentOpen"><CreditCard :size="18" /> Record debt payment</button></div><div v-if="debtPaymentOpen" class="payment-entry list-card"><label>Payment amount<input v-model="debtPaymentAmount" placeholder="e.g. KES 1,500" /></label><button class="primary-button" :disabled="debtPaymentLoading" @click="recordDebtPayment">{{ debtPaymentLoading ? 'Updating...' : 'Update balance' }}</button></div><div v-if="selectedCustomer.familyPlanning" class="reminder-card"><div><strong>Family planning client</strong><small>Next appointment: {{ selectedCustomer.nextReminder }}</small></div><span class="status cleared">Reminders on</span></div><div v-if="selectedCustomer.familyPlanning" class="visit-card"><div class="section-heading"><h3>Family planning visits</h3><button @click="scheduleVisitOpen = !scheduleVisitOpen"><CalendarBlank :size="16" /> Schedule new date</button></div><div v-if="scheduleVisitOpen" class="schedule-entry"><label>Next visit date<input v-model="scheduleDate" type="date" /></label><button class="primary-button" @click="scheduleFamilyPlanningVisit">Save date</button></div><div class="visit-list"> <div v-for="(visit, index) in visibleVisits" :key="`${visit.date}-${index}`" class="visit-row"><span class="visit-number">{{ index + 1 }}</span><div class="visit-main"><strong>{{ visit.label }}</strong><small>{{ visit.date }} · {{ visit.status }}</small><button v-if="visit.notes" class="notes-button" @click="toggleVisitNote(index)">Read notes</button><p v-if="visit.notes && openVisitNote === index" class="visit-note">{{ visit.notes }}</p></div></div></div><button v-if="selectedCustomer.visits.length > 3" class="show-more-button" @click="showAllVisits = !showAllVisits">{{ showAllVisits ? 'Show fewer visits' : `Show all ${selectedCustomer.visits.length} visits` }}</button></div><div class="section-heading"><h3>Debt history</h3><span class="muted-caption">Balance updates automatically</span></div><div class="list-card ledger-list"><div v-for="entry in selectedCustomer.debtEntries || []" :key="entry.id" class="ledger-row"><div><strong>{{ entry.type === 'payment' ? 'Debt payment' : 'Credit sale' }}</strong><small>{{ new Date(entry.createdAt).toLocaleDateString('en-GB') }} · {{ entry.method }}</small></div><strong :class="entry.type === 'payment' ? 'credit-paid' : 'debt'">{{ entry.type === 'payment' ? '−' : '+' }} {{ entry.amount }}</strong></div><p v-if="!(selectedCustomer.debtEntries || []).length" class="empty-state">No debt activity recorded yet.</p></div></section>
 
-      <section v-else-if="currentScreen === 'add-customer'" class="product-screen"><AppHeader title="Add Customer" subtitle="New customer record" @back="navigate('customers')" @menu="toggleMenu" /><FormField label="Full name" placeholder="e.g. Otieno Odhiambo" /><FormField label="Phone number" placeholder="+254 7XX XXX XXX" /><FormField label="Location" placeholder="e.g. Kilimani" /><label class="check-row"><input type="checkbox" checked /> <span>Credit customer</span></label><label class="check-row"><input type="checkbox" /> <span>Family planning client</span></label><label class="date-field">Next family planning date<input v-model="familyPlanningDate" type="date" /></label><div class="toggle-row"><div><strong>SMS reminders</strong><small>Send treatment date reminders with consent</small></div><div class="toggle on"></div></div><button class="primary-button" @click="navigate('customers')">Save customer</button></section>
+      <section v-else-if="currentScreen === 'add-customer'" class="product-screen"><AppHeader title="Add Customer" subtitle="New customer record" @back="navigate('customers')" @menu="toggleMenu" /><label>Full name<input v-model.trim="customerForm.fullName" placeholder="e.g. Otieno Odhiambo" :disabled="customerSaveLoading" /></label><label>Phone number<input v-model.trim="customerForm.phone" inputmode="tel" placeholder="+254 7XX XXX XXX" :disabled="customerSaveLoading" /></label><label>Location<input v-model.trim="customerForm.location" placeholder="e.g. Kilimani" :disabled="customerSaveLoading" /></label><label class="check-row"><input v-model="customerForm.creditCustomer" type="checkbox" :disabled="customerSaveLoading" /> <span>Credit customer</span></label><label class="check-row"><input v-model="customerForm.familyPlanning" type="checkbox" :disabled="customerSaveLoading" /> <span>Family planning client</span></label><label v-if="customerForm.familyPlanning" class="date-field">Next family planning date<input v-model="customerForm.nextFamilyPlanningDate" type="date" :disabled="customerSaveLoading" /></label><label v-if="customerForm.familyPlanning" class="check-row"><input v-model="customerForm.smsReminders" type="checkbox" :disabled="customerSaveLoading" /> <span>SMS reminders with consent</span></label><p v-if="customerSaveError" class="form-error" role="alert">{{ customerSaveError }}</p><button class="primary-button" :disabled="customerSaveLoading" @click="saveCustomer">{{ customerSaveLoading ? 'Saving...' : 'Save customer' }} <Check :size="18" /></button></section>
 
       <section v-else-if="currentScreen === 'suppliers'" class="product-screen"><PageHeader title="Suppliers" :subtitle="`${supplierList.length} active suppliers`" placeholder="Search supplier or product..." v-model="search" @menu="toggleMenu" /><div class="metric-grid"><MetricCard label="Amount owed" :value="`KES ${(supplierList.reduce((sum, supplier) => sum + supplier.balanceCents, 0) / 100).toLocaleString('en-KE')}`" :note="`${supplierList.filter((supplier) => supplier.balanceCents > 0).length} suppliers`" :icon="Warning" warning /><MetricCard label="Suppliers" :value="supplierList.length" note="in your shop" :icon="Truck" /></div><p v-if="supplierError" class="form-error" role="alert">{{ supplierError }}</p><div v-if="supplierLoading" class="empty-state">Loading suppliers...</div><div v-else-if="!filteredSuppliers.length" class="empty-state">No suppliers yet. Add your first supplier to start tracking deliveries and payments.</div><div v-else class="list-card"><SaleRow v-for="supplier in filteredSuppliers" :key="supplier.id" :initials="supplier.initials" :name="supplier.name" :receipt="supplier.products || supplier.phone || 'Supplier'" :amount="supplier.balance" :badge="supplier.status" @click="openSupplier(supplier)" /></div></section>
 

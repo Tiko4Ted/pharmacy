@@ -142,6 +142,61 @@ export const ensureAuthSchema = async () => {
   `
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_user_created_idx ON duka_supplier_orders (user_id, created_at DESC)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_product_created_idx ON duka_supplier_orders (product_id, created_at DESC)`
+  await ensureCustomerSchema()
+}
+
+let customerSchemaPromise
+export const ensureCustomerSchema = () => {
+  if (!customerSchemaPromise) customerSchemaPromise = (async () => {
+    await sql`
+      CREATE TABLE IF NOT EXISTS duka_customers (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+        full_name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        location TEXT NOT NULL DEFAULT '',
+        credit_customer BOOLEAN NOT NULL DEFAULT FALSE,
+        credit_balance_cents INTEGER NOT NULL DEFAULT 0 CHECK (credit_balance_cents >= 0),
+        family_planning BOOLEAN NOT NULL DEFAULT FALSE,
+        next_family_planning_date DATE,
+        sms_reminders BOOLEAN NOT NULL DEFAULT FALSE,
+        lifetime_spend_cents INTEGER NOT NULL DEFAULT 0 CHECK (lifetime_spend_cents >= 0),
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, phone, full_name)
+      )
+    `
+    await sql`
+      CREATE TABLE IF NOT EXISTS duka_customer_debt_entries (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+        customer_id TEXT NOT NULL REFERENCES duka_customers(id) ON DELETE CASCADE,
+        type TEXT NOT NULL CHECK (type IN ('credit', 'payment')),
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+        method TEXT NOT NULL DEFAULT 'Cash',
+        note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `
+    await sql`
+      CREATE TABLE IF NOT EXISTS duka_customer_visits (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+        customer_id TEXT NOT NULL REFERENCES duka_customers(id) ON DELETE CASCADE,
+        visit_date DATE NOT NULL,
+        status TEXT NOT NULL DEFAULT 'Completed',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `
+    await sql`CREATE INDEX IF NOT EXISTS duka_customers_user_active_name_idx ON duka_customers (user_id, active, full_name)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_customers_user_credit_idx ON duka_customers (user_id, credit_customer, credit_balance_cents DESC)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_customers_user_family_idx ON duka_customers (user_id, family_planning, next_family_planning_date)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_customer_debt_customer_created_idx ON duka_customer_debt_entries (customer_id, created_at DESC)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_customer_visits_customer_date_idx ON duka_customer_visits (customer_id, visit_date DESC)`
+  })().catch((error) => { customerSchemaPromise = undefined; throw error })
+  return customerSchemaPromise
 }
 
 export const normalizePhone = (value = '') => {
