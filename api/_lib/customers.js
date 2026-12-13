@@ -1,4 +1,4 @@
-import { ensureCustomerSchema, randomUUID, recordActivity, sql } from './auth.js'
+import { ensureCustomerSchema, normalizePhone, randomUUID, recordActivity, sql } from './auth.js'
 import { cleanText, requireUser } from './profile.js'
 import { json, methodNotAllowed, readJson } from './http.js'
 
@@ -19,6 +19,7 @@ export default async function customerHandler(req, res) {
     await ensureCustomerSchema(); const user = await requireUser(req, res); if (!user) return
     const id = cleanText(req.query?.customerId, 80); const resource = cleanText(req.query?.resource, 20)
     if (resource === 'seed') {
+      if (normalizePhone(user.phone) !== '+254716968597') return json(res, 403, { error: 'Seed data is reserved for the test account' })
       if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
       const specs = [
         { name: 'Aisha Mohamed', phone: '+254733218905', location: 'Eastleigh', credit: 12500, family: true, date: '2026-12-18', spend: 86400, visits: [{ date: '2026-09-18', notes: 'Started monthly treatment and requested afternoon reminders.' }, { date: '2026-10-20', notes: 'Client arrived two days late and was under antibiotics.' }, { date: '2026-11-18', notes: 'Treatment collected. Next visit scheduled.' }] },

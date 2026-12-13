@@ -79,6 +79,7 @@ export default async function handler(req, res) {
 
     if (resource === 'seed') {
       if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
+      if (normalizePhone(user.phone) !== '+254716968597') return json(res, 403, { error: 'Seed data is reserved for the test account' })
       const supplierSpecs = [
         { name: 'Mediplus Pharmacy Wholesalers', phone: '+254711200101', terms: '30 days credit' },
         { name: 'Laborex Kenya', phone: '+254711200102', terms: '14 days credit' },
