@@ -6,7 +6,7 @@ const methods = ['GET', 'POST', 'PATCH']
 const filters = new Set(['all', 'family-planning', 'credit', 'top-buyers'])
 const validPhone = (value) => !value || /^\+?[0-9]{9,15}$/.test(value.replace(/[\s()-]/g, ''))
 const parseMoneyCents = (value) => { const text = String(value ?? '').replace(/[KES,\s]/gi, ''); if (!/^\d+(\.\d{1,2})?$/.test(text)) return 0; const [whole, fraction = ''] = text.split('.'); const cents = Number(whole) * 100 + Number((fraction + '00').slice(0, 2)); return Number.isSafeInteger(cents) ? cents : 0 }
-const money = (cents) => `KES ${Number(cents || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`
+const money = (cents) => `KES ${(Number(cents || 0) / 100).toLocaleString('en-KE', { maximumFractionDigits: 2 })}`
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
 const publicCustomer = (row) => ({ id: row.id, initials: initials(row.full_name), fullName: row.full_name, phone: row.phone, location: row.location, creditCustomer: row.credit_customer, balanceCents: Number(row.credit_balance_cents || 0), balance: money(row.credit_balance_cents), status: Number(row.credit_balance_cents || 0) > 0 ? 'Owing' : 'Cleared', familyPlanning: row.family_planning, nextFamilyPlanningDate: row.next_family_planning_date, smsReminders: row.sms_reminders, lifetimeSpendCents: Number(row.lifetime_spend_cents || 0), createdAt: row.created_at })
 const publicEntry = (row) => ({ id: row.id, type: row.type, amountCents: Number(row.amount_cents), amount: money(row.amount_cents), method: row.method, note: row.note, createdAt: row.created_at })
