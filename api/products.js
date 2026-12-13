@@ -33,6 +33,24 @@ export default async function handler(req, res) {
     const resource = cleanText(req.query?.resource, 20)
     const productId = cleanText(req.query?.productId, 80)
 
+    if (resource === 'dashboard') {
+      if (req.method !== 'GET') return methodNotAllowed(res, ['GET'])
+      await ensureSalesSchema()
+      const [todayRows, yesterdayRows, mpesaRows, debtRows, weekRows, periodRows, topRows, recentRows] = await Promise.all([
+        sql`SELECT COALESCE(SUM(total_cents), 0)::int AS total_cents, COUNT(*)::int AS receipts FROM duka_sales WHERE user_id = ${user.id} AND created_at >= CURRENT_DATE`,
+        sql`SELECT COALESCE(SUM(total_cents), 0)::int AS total_cents FROM duka_sales WHERE user_id = ${user.id} AND created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE`,
+        sql`SELECT COALESCE(SUM(total_cents), 0)::int AS total_cents, COUNT(*)::int AS payments FROM duka_sales WHERE user_id = ${user.id} AND payment_method = 'M-Pesa' AND created_at >= CURRENT_DATE`,
+        sql`SELECT COALESCE(SUM(credit_balance_cents), 0)::int AS total_cents, COUNT(*) FILTER (WHERE credit_balance_cents > 0)::int AS customers FROM duka_customers WHERE user_id = ${user.id} AND active = TRUE`,
+        sql`SELECT DATE(created_at) AS day, COALESCE(SUM(total_cents), 0)::int AS total_cents FROM duka_sales WHERE user_id = ${user.id} AND created_at >= CURRENT_DATE - INTERVAL '6 days' GROUP BY DATE(created_at) ORDER BY day ASC`,
+        sql`SELECT COALESCE(SUM(total_cents) FILTER (WHERE created_at >= CURRENT_DATE - INTERVAL '6 days'), 0)::int AS current_cents, COALESCE(SUM(total_cents) FILTER (WHERE created_at >= CURRENT_DATE - INTERVAL '13 days' AND created_at < CURRENT_DATE - INTERVAL '6 days'), 0)::int AS previous_cents FROM duka_sales WHERE user_id = ${user.id} AND created_at >= CURRENT_DATE - INTERVAL '13 days'`,
+        sql`SELECT product_name, SUM(quantity)::int AS units, SUM(line_total_cents)::int AS revenue_cents FROM duka_sale_items WHERE user_id = ${user.id} GROUP BY product_id, product_name ORDER BY units DESC, revenue_cents DESC LIMIT 3`,
+        sql`SELECT i.id, i.sale_id, s.receipt_number, i.product_id, i.product_name, i.quantity, i.unit_price_cents, i.line_total_cents, s.payment_method, s.customer_name, i.created_at FROM duka_sale_items i JOIN duka_sales s ON s.id = i.sale_id WHERE i.user_id = ${user.id} ORDER BY i.created_at DESC LIMIT 5`,
+      ])
+      const today = todayRows[0]; const yesterdayCents = Number(yesterdayRows[0]?.total_cents || 0); const todayCents = Number(today?.total_cents || 0); const currentWeek = Number(periodRows[0]?.current_cents || 0); const previousWeek = Number(periodRows[0]?.previous_cents || 0); const change = previousWeek ? Math.round(((currentWeek - previousWeek) / previousWeek) * 100) : currentWeek ? 100 : 0
+      const weekMap = new Map(weekRows.map((row) => [String(row.day).slice(0, 10), Number(row.total_cents || 0)])); const weeklySales = Array.from({ length: 7 }, (_, index) => { const date = new Date(); date.setHours(0, 0, 0, 0); date.setDate(date.getDate() - (6 - index)); const key = date.toISOString().slice(0, 10); return { label: date.toLocaleDateString('en-KE', { weekday: 'short' }), valueCents: weekMap.get(key) || 0 } }); const maxWeek = Math.max(...weeklySales.map((item) => item.valueCents), 1); weeklySales.forEach((item) => { item.height = item.valueCents ? Math.max(8, Math.round((item.valueCents / maxWeek) * 58)) : 4; item.value = `KES ${(item.valueCents / 100).toLocaleString('en-KE')}` })
+      return json(res, 200, { dashboard: { todaySales: `KES ${(todayCents / 100).toLocaleString('en-KE')}`, receipts: Number(today?.receipts || 0), yesterdayChange: yesterdayCents ? `${todayCents >= yesterdayCents ? '+' : ''}${Math.round(((todayCents - yesterdayCents) / yesterdayCents) * 100)}% vs yesterday` : 'No sales yesterday', mpesaToday: `KES ${(Number(mpesaRows[0]?.total_cents || 0) / 100).toLocaleString('en-KE')}`, mpesaShare: todayCents ? `${Math.round((Number(mpesaRows[0]?.total_cents || 0) / todayCents) * 100)}% of sales` : '0% of sales', debts: `KES ${(Number(debtRows[0]?.total_cents || 0) / 100).toLocaleString('en-KE')}`, debtCustomers: Number(debtRows[0]?.customers || 0), weeklyTotal: `KES ${(currentWeek / 100).toLocaleString('en-KE')}`, weeklyChange: `${change >= 0 ? '+' : ''}${change}% vs previous week`, weeklySales, topProducts: topRows.map((row) => ({ name: row.product_name, units: Number(row.units), revenue: `KES ${(Number(row.revenue_cents || 0) / 100).toLocaleString('en-KE')}` })), recentSales: recentRows.map(publicSaleItem) } })
+    }
+
     if (resource === 'sales') {
       await ensureSalesSchema()
       const requestedSaleId = cleanText(req.query?.saleId, 80)

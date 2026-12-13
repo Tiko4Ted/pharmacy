@@ -80,6 +80,9 @@ const saleDraftPaymentMethod = ref('M-Pesa')
 const saleLoading = ref(false)
 const saleError = ref('')
 const lastSale = ref(null)
+const dashboardLoading = ref(false)
+const dashboardError = ref('')
+const dashboardData = ref({ todaySales: 'KES 0', yesterdayChange: 'No sales yet', receipts: 0, mpesaToday: 'KES 0', mpesaShare: '0% of sales', debts: 'KES 0', debtCustomers: 0, weeklyTotal: 'KES 0', weeklyChange: '0% vs previous week', weeklySales: [], topProducts: [], recentSales: [] })
 const familyPlanningDate = ref('2026-12-18')
 const scheduleVisitOpen = ref(false)
 const scheduleDate = ref('2026-12-18')
@@ -200,6 +203,7 @@ const navigate = (screen) => {
   if (screen !== 'supplier-detail') supplierPaymentOpen.value = false
   if (screen !== 'supplier-detail') supplierSupplyOpen.value = false
   if (screen === 'customers') loadCustomers()
+  if (screen === 'dashboard') loadDashboard()
   if (screen === 'sales') { loadSales(); loadProducts() }
   if (screen === 'new-sale') { loadProducts(); loadCustomers() }
   if (screen === 'suppliers') loadSuppliers()
@@ -233,6 +237,11 @@ const loadSales = async () => {
     const query = new URLSearchParams({ resource: 'sales', limit: '100' }); if (salesPaymentFilter.value) query.set('payment', salesPaymentFilter.value)
     const response = await fetch(`/api/products?${query.toString()}`, { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load sales'); salesList.value = payload.items || []
   } catch (error) { salesError.value = error instanceof TypeError ? 'Unable to reach the sales service.' : error.message } finally { salesLoading.value = false }
+}
+
+const loadDashboard = async () => {
+  dashboardLoading.value = true; dashboardError.value = ''
+  try { const response = await fetch('/api/products?resource=dashboard', { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load dashboard'); dashboardData.value = payload.dashboard } catch (error) { dashboardError.value = error instanceof TypeError ? 'Unable to reach the dashboard service.' : error.message } finally { dashboardLoading.value = false }
 }
 
 const addSaleItem = () => {
@@ -741,15 +750,15 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'dashboard'" class="product-screen dashboard-screen">
         <AppHeader :title="`Good afternoon, ${userName.split(' ')[0]}`" subtitle="Here’s what’s happening in your shop today" :back="false" home-header @menu="toggleMenu" />
-        <div class="sales-hero"><span>Today’s sales</span><strong>{{ mockData.dashboard.todaySales }}</strong><small>{{ mockData.dashboard.yesterdayChange }} · {{ mockData.dashboard.receipts }} receipts</small></div>
+        <p v-if="dashboardError" class="form-error" role="alert">{{ dashboardError }}</p><div class="sales-hero"><span>Today’s sales</span><strong>{{ dashboardData.todaySales }}</strong><small>{{ dashboardData.yesterdayChange }} · {{ dashboardData.receipts }} receipts</small></div>
         <div class="quick-actions"><QuickAction :icon="UsersThree" label="Customer" @click="navigate('customers')" /><QuickAction :icon="Truck" label="Supplier" @click="navigate('suppliers')" /><QuickAction :icon="Package" label="Stock In" @click="navigate('stock')" /></div>
-        <div class="metric-grid"><MetricCard label="M-Pesa payments" :value="mockData.dashboard.mpesaToday" :note="mockData.dashboard.mpesaShare" :icon="DeviceMobile" /><MetricCard label="Debts" :value="mockData.dashboard.debts" :note="`${mockData.dashboard.debtCustomers} customers`" :icon="Warning" warning /></div>
-        <div class="finance-summary"><div><span>Outstanding debts</span><strong>{{ mockData.dashboard.debts }}</strong><small>{{ mockData.dashboard.debtCustomers }} customers currently taking credit</small></div><button @click="navigate('customers')">View debts <CaretRight :size="16" /></button></div>
-        <div class="analytics-card"><div class="analytics-heading"><div><strong>Sales this week</strong><small>KES 286,450 total</small></div><span>+18.4%</span></div><div class="bar-chart"><div v-for="(height, index) in mockData.dashboard.weeklySales" :key="mockData.dashboard.weeklyLabels[index]" class="bar-column"><div class="bar" :style="{ height: `${height}px` }"></div><small>{{ mockData.dashboard.weeklyLabels[index] }}</small></div></div></div>
+        <div class="metric-grid"><MetricCard label="M-Pesa payments" :value="dashboardData.mpesaToday" :note="dashboardData.mpesaShare" :icon="DeviceMobile" /><MetricCard label="Debts" :value="dashboardData.debts" :note="`${dashboardData.debtCustomers} customers`" :icon="Warning" warning /></div>
+        <div class="finance-summary"><div><span>Outstanding debts</span><strong>{{ dashboardData.debts }}</strong><small>{{ dashboardData.debtCustomers }} customers currently taking credit</small></div><button @click="navigate('customers')">View debts <CaretRight :size="16" /></button></div>
+        <div class="analytics-card"><div class="analytics-heading"><div><strong>Sales this week</strong><small>{{ dashboardData.weeklyTotal }} total</small></div><span>{{ dashboardData.weeklyChange }}</span></div><div class="bar-chart"><div v-for="day in dashboardData.weeklySales" :key="day.label + day.valueCents" class="bar-column"><div class="bar" :style="{ height: `${day.height}px` }"></div><small>{{ day.label }}</small></div></div></div>
         <div class="section-heading"><h3>Top products</h3><button @click="navigate('stock')">View stock</button></div>
-        <div class="list-card top-products"><div v-for="product in mockData.dashboard.topProducts" :key="product.name" class="product-row"><div><strong>{{ product.name }}</strong><small>{{ product.units }} units sold</small></div><strong>{{ product.revenue }}</strong></div></div>
+        <div class="list-card top-products"><div v-for="product in dashboardData.topProducts" :key="product.name" class="product-row"><div><strong>{{ product.name }}</strong><small>{{ product.units }} units sold</small></div><strong>{{ product.revenue }}</strong></div><p v-if="!dashboardData.topProducts.length" class="empty-state">No product sales recorded yet.</p></div>
         <div class="section-heading"><h3>Recent sales</h3><button @click="navigate('sales')">View all</button></div>
-        <div class="list-card"><SaleRow initials="WK" name="Wanjiku Kamau" receipt="#RC-2048 · 4:12 PM" amount="KES 1,850" badge="M-Pesa" /><SaleRow initials="OO" name="Otieno Odhiambo" receipt="#RC-2047 · 3:40 PM" amount="KES 620" badge="Cash" /></div>
+        <div class="list-card"><SaleRow v-for="sale in dashboardData.recentSales" :key="sale.id" :initials="sale.productName.slice(0, 2).toUpperCase()" :name="sale.productName" :receipt="`${sale.receiptNumber} · ${sale.quantity} sold · ${sale.customerName}`" :amount="sale.lineTotal" :badge="sale.paymentMethod" /><p v-if="!dashboardData.recentSales.length" class="empty-state">No recent sales recorded yet.</p></div>
       </section>
 
       <section v-else-if="currentScreen === 'sales'" class="product-screen">
