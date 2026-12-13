@@ -1,5 +1,6 @@
 <script setup>
 import { computed, h, onMounted, ref } from 'vue'
+import { jsPDF } from 'jspdf'
 import {
   PhArrowLeft as ArrowLeft,
   PhArrowRight as ArrowRight,
@@ -83,6 +84,16 @@ const lastSale = ref(null)
 const dashboardLoading = ref(false)
 const dashboardError = ref('')
 const dashboardData = ref({ todaySales: 'KES 0', yesterdayChange: 'No sales yet', receipts: 0, mpesaToday: 'KES 0', mpesaShare: '0% of sales', debts: 'KES 0', debtCustomers: 0, weeklyTotal: 'KES 0', weeklyChange: '0% vs previous week', weeklySales: [], topProducts: [], recentSales: [] })
+const reportType = ref('customers')
+const reportStartDate = ref('')
+const reportEndDate = ref('')
+const reportSearch = ref('')
+const reportPayment = ref('')
+const reportFamilyPlanning = ref(false)
+const reportLowStock = ref(false)
+const reportLoading = ref(false)
+const reportError = ref('')
+const reportData = ref({ title: 'Customer report', columns: [], rows: [], summary: [], generatedAt: '' })
 const familyPlanningDate = ref('2026-12-18')
 const scheduleVisitOpen = ref(false)
 const scheduleDate = ref('2026-12-18')
@@ -186,7 +197,7 @@ const selectedSupplier = ref({ initials: 'UG', name: 'Unga Group Ltd', contact: 
 const screens = [
   'create-account', 'create-pin', 'login', 'profile', 'profile-personal', 'profile-shop', 'profile-pin', 'profile-notifications', 'profile-activity', 'dashboard', 'sales',
   'new-sale', 'payment-received', 'customers', 'customer-detail', 'add-customer', 'suppliers',
-  'add-supplier', 'supplier-detail', 'stock', 'add-stock',
+  'add-supplier', 'supplier-detail', 'stock', 'add-stock', 'reports',
 ]
 
 const screenIndex = computed(() => screens.indexOf(currentScreen.value))
@@ -209,6 +220,7 @@ const navigate = (screen) => {
   if (screen === 'suppliers') loadSuppliers()
   if (screen === 'stock') { loadStock(); loadSuppliers() }
   if (screen === 'add-stock') loadSuppliers()
+  if (screen === 'reports') loadReport()
   window.requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'auto' }))
 }
 
@@ -242,6 +254,51 @@ const loadSales = async () => {
 const loadDashboard = async () => {
   dashboardLoading.value = true; dashboardError.value = ''
   try { const response = await fetch('/api/products?resource=dashboard', { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load dashboard'); dashboardData.value = payload.dashboard } catch (error) { dashboardError.value = error instanceof TypeError ? 'Unable to reach the dashboard service.' : error.message } finally { dashboardLoading.value = false }
+}
+
+const loadReport = async () => {
+  reportLoading.value = true; reportError.value = ''
+  try {
+    const query = new URLSearchParams({ resource: 'reports', type: reportType.value, search: reportSearch.value, startDate: reportStartDate.value, endDate: reportEndDate.value, payment: reportPayment.value, familyPlanning: String(reportFamilyPlanning.value), lowStock: String(reportLowStock.value) })
+    const response = await fetch(`/api/products?${query.toString()}`, { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load report'); reportData.value = payload.report
+  } catch (error) { reportError.value = error instanceof TypeError ? 'Unable to reach the reports service.' : error.message } finally { reportLoading.value = false }
+}
+
+const reportFilterSummary = computed(() => {
+  const filters = []
+  if (reportStartDate.value) filters.push(`From ${reportStartDate.value}`)
+  if (reportEndDate.value) filters.push(`To ${reportEndDate.value}`)
+  if (reportSearch.value) filters.push(`Search: ${reportSearch.value}`)
+  if (reportPayment.value) filters.push(reportPayment.value)
+  if (reportFamilyPlanning.value) filters.push('Family planning only')
+  if (reportLowStock.value) filters.push('Low stock only')
+  return filters.length ? filters.join(' · ') : 'All available records'
+})
+
+const reportSlug = computed(() => reportType.value.replace(/[^a-z0-9]+/gi, '-').toLowerCase())
+
+const downloadReportPdf = async () => {
+  await loadReport()
+  if (reportError.value || !reportData.value.rows.length) return
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
+  const pageWidth = doc.internal.pageSize.getWidth(); const pageHeight = doc.internal.pageSize.getHeight(); const margin = 34; const usableWidth = pageWidth - margin * 2
+  let y = margin
+  const generated = new Date(reportData.value.generatedAt || Date.now()).toLocaleString('en-KE')
+  const drawHeader = () => { doc.setFillColor(24, 75, 67); doc.rect(0, 0, pageWidth, 70, 'F'); doc.setTextColor(255, 255, 255); doc.setFontSize(19); doc.setFont('helvetica', 'bold'); doc.text(reportData.value.title, margin, 31); doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text(`Duka Manager · Generated ${generated}`, margin, 51); doc.setTextColor(31, 41, 55); y = 94 }
+  const drawFooter = () => { doc.setFontSize(8); doc.setTextColor(107, 114, 128); doc.text(`Filters: ${reportFilterSummary.value}`, margin, pageHeight - 18); doc.text(`Page ${doc.getNumberOfPages()}`, pageWidth - margin - 40, pageHeight - 18) }
+  drawHeader(); doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.text(reportFilterSummary.value, margin, y); y += 24
+  const summaryWidth = usableWidth / Math.max(reportData.value.summary.length, 1)
+  reportData.value.summary.forEach((item, index) => { const x = margin + index * summaryWidth; doc.setFillColor(245, 247, 246); doc.roundedRect(x, y, summaryWidth - 8, 42, 5, 5, 'F'); doc.setFontSize(8); doc.setTextColor(107, 114, 128); doc.text(item.label, x + 9, y + 15); doc.setFontSize(12); doc.setFont('helvetica', 'bold'); doc.setTextColor(24, 75, 67); doc.text(item.value, x + 9, y + 32); doc.setFont('helvetica', 'normal') }); y += 60
+  const columnCount = reportData.value.columns.length; const columnWidth = usableWidth / columnCount; const lineHeight = 10
+  const drawTableHeader = () => { doc.setFillColor(24, 75, 67); doc.rect(margin, y, usableWidth, 24, 'F'); doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255); reportData.value.columns.forEach((column, index) => doc.text(column, margin + index * columnWidth + 6, y + 16, { maxWidth: columnWidth - 12 })); y += 24; doc.setFont('helvetica', 'normal') }
+  drawTableHeader()
+  reportData.value.rows.forEach((row, rowIndex) => {
+    const wrapped = row.map((cell) => doc.splitTextToSize(String(cell ?? '-'), columnWidth - 12)); const rowHeight = Math.max(...wrapped.map((lines) => lines.length), 1) * lineHeight + 8
+    if (y + rowHeight > pageHeight - 35) { drawFooter(); doc.addPage(); drawHeader(); drawTableHeader() }
+    if (rowIndex % 2 === 0) { doc.setFillColor(248, 250, 249); doc.rect(margin, y, usableWidth, rowHeight, 'F') }
+    doc.setFontSize(7.5); doc.setTextColor(31, 41, 55); wrapped.forEach((lines, index) => doc.text(lines, margin + index * columnWidth + 6, y + 15, { maxWidth: columnWidth - 12 })); y += rowHeight
+  })
+  drawFooter(); doc.save(`duka-manager-${reportSlug.value}-report-${new Date().toISOString().slice(0, 10)}.pdf`)
 }
 
 const addSaleItem = () => {
@@ -807,6 +864,22 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
         <p v-if="stockError" class="form-error" role="alert">{{ stockError }}</p><div v-if="stockLoading" class="empty-state">Loading stock...</div><div v-else-if="!stockList.length" class="empty-state">No products yet. Add a product when recording a supplier order.</div>
         <div v-else class="list-card"><div v-for="item in stockList.filter((row) => `${row.name} ${row.sku} ${row.shelfLocation}`.toLowerCase().includes(search.toLowerCase()))" :key="item.productId" class="stock-list-item"><div class="customer-row stock-row" :class="{ 'is-expanded': stockEditOpen === item.productId || orderOpen === item.productId }"><div class="avatar">{{ item.name.slice(0, 2).toUpperCase() }}</div><div class="row-main"><strong>{{ item.name }}</strong><small>{{ item.quantity }} {{ item.unit }} remaining · {{ item.shelfLocation || 'Shelf not assigned' }}</small><small class="status" :class="{ overdue: item.status === 'Out of stock', owing: item.status === 'Low' }">{{ item.status }}</small></div><div class="row-actions"><button type="button" class="stock-action edit-action" :class="{ active: stockEditOpen === item.productId }" @click="beginStockEdit(item)">Edit</button><button type="button" class="stock-action order-action" :class="{ active: orderOpen === item.productId }" @click="beginOrder(item)">Order</button></div></div><div v-if="stockEditOpen === item.productId" class="stock-detail-panel"><div class="stock-panel-heading"><strong>Update {{ item.name }}</strong><button type="button" class="panel-close" aria-label="Close edit form" @click="stockEditOpen = null">Close</button></div><label>Remaining quantity<input v-model="stockEditQuantity" inputmode="numeric" /></label><label>Status<select v-model="stockEditStatus"><option>Healthy</option><option>Low</option><option>Out of stock</option></select></label><label>Shelf location (optional)<input v-model="stockEditShelf" placeholder="e.g. Shelf A3" /></label><label>Reorder level<input v-model="stockEditReorder" inputmode="numeric" /></label><button class="primary-button" @click="updateStock(item)">Save inventory</button></div><div v-if="orderOpen === item.productId" class="stock-detail-panel"><div class="stock-panel-heading"><strong>Order {{ item.name }}</strong><button type="button" class="panel-close" aria-label="Close order form" @click="orderOpen = null">Close</button></div><label>Quantity to order<input v-model="orderQuantity" inputmode="numeric" placeholder="e.g. 24" /></label><label>Supplier<select v-model="orderSupplierMode"><option value="existing">Existing supplier</option><option value="new">New supplier (save to list)</option><option value="one-time">One-time supplier</option></select></label><label v-if="orderSupplierMode === 'existing'">Choose supplier<select v-model="orderSupplierId"><option value="" disabled>Select supplier</option><option v-for="supplier in supplierList" :key="supplier.id" :value="supplier.id">{{ supplier.name }} · {{ supplier.phone || 'No phone' }}</option></select></label><template v-if="orderSupplierMode === 'new'"><label>Supplier name<input v-model="orderNewSupplierName" /></label><label>Supplier phone<input v-model="orderNewSupplierPhone" inputmode="tel" /></label></template><template v-if="orderSupplierMode === 'one-time'"><label>Contact name (optional)<input v-model="orderOneTimeSupplierName" /></label><label>Contact phone (optional)<input v-model="orderOneTimeSupplierPhone" inputmode="tel" /></label></template><p v-if="orderError" class="form-error" role="alert">{{ orderError }}</p><button class="primary-button" :disabled="orderLoading" @click="placeOrder(item)">{{ orderLoading ? 'Placing...' : 'Place order' }} <Check :size="18" /></button></div></div></div>
       </section>
+      <section v-else-if="currentScreen === 'reports'" class="product-screen report-screen">
+        <AppHeader title="Reports" subtitle="Build a custom PDF from your live records" @back="navigate('dashboard')" @menu="toggleMenu" />
+        <div class="list-card report-builder">
+          <div class="section-heading"><div><h3>Custom report</h3><span class="muted-caption">Customers, stock, sales, or suppliers</span></div><ChartLineUp :size="22" /></div>
+          <label>Report type<select v-model="reportType"><option value="customers">Customers</option><option value="stock">Stock</option><option value="sales">Sales</option><option value="suppliers">Suppliers</option></select></label>
+          <div class="report-date-grid"><label>From date<input v-model="reportStartDate" type="date" /></label><label>To date<input v-model="reportEndDate" type="date" /></label></div>
+          <label>Search records<input v-model.trim="reportSearch" placeholder="Name, product, phone, receipt, or SKU" @keyup.enter="loadReport" /></label>
+          <label v-if="reportType === 'sales'">Payment method<select v-model="reportPayment"><option value="">All payment methods</option><option>Cash</option><option>M-Pesa</option><option>Credit</option></select></label>
+          <label v-if="reportType === 'customers'" class="check-row"><input v-model="reportFamilyPlanning" type="checkbox" /> <span>Family planning clients only</span></label>
+          <label v-if="reportType === 'stock'" class="check-row"><input v-model="reportLowStock" type="checkbox" /> <span>Low and out-of-stock items only</span></label>
+          <div class="report-actions"><button class="secondary-button" :disabled="reportLoading" @click="loadReport">{{ reportLoading ? 'Loading...' : 'Preview report' }}</button><button class="primary-button" :disabled="reportLoading || !reportData.rows.length" @click="downloadReportPdf"><DownloadSimple :size="18" /> Download PDF</button></div>
+        </div>
+        <p v-if="reportError" class="form-error" role="alert">{{ reportError }}</p>
+        <div v-if="reportLoading" class="empty-state">Loading live report...</div>
+        <div v-else class="report-preview"><div class="section-heading"><div><h3>{{ reportData.title }}</h3><span class="muted-caption">{{ reportFilterSummary }} · {{ reportData.rows.length }} records</span></div></div><div class="report-summary"><div v-for="item in reportData.summary" :key="item.label"><small>{{ item.label }}</small><strong>{{ item.value }}</strong></div></div><div v-if="reportData.rows.length" class="list-card report-table"><div class="report-table-row report-table-head" :style="{ '--report-columns': reportData.columns.length }"><strong v-for="column in reportData.columns" :key="column">{{ column }}</strong></div><div v-for="(row, rowIndex) in reportData.rows.slice(0, 100)" :key="rowIndex" class="report-table-row" :style="{ '--report-columns': reportData.columns.length }"><span v-for="(cell, cellIndex) in row" :key="`${rowIndex}-${cellIndex}`">{{ cell }}</span></div><p v-if="reportData.rows.length > 100" class="muted-caption report-limit">Preview shows the first 100 rows. The PDF includes all {{ reportData.rows.length }} rows.</p></div><div v-else class="empty-state">No records match these filters.</div></div>
+      </section>
       <section v-else-if="currentScreen === 'add-stock'" class="product-screen"><AppHeader title="Stock In" subtitle="Record incoming stock" @back="navigate('stock')" @menu="toggleMenu" /><label>Product name<input v-model.trim="stockEntryProductName" placeholder="e.g. Paracetamol 500mg" :disabled="stockEntryLoading" /></label><label>SKU (optional)<input v-model.trim="stockEntrySku" placeholder="e.g. PCM-500" :disabled="stockEntryLoading" /></label><label>Unit<select v-model="stockEntryUnit" :disabled="stockEntryLoading"><option>pack</option><option>piece</option><option>bottle</option><option>box</option><option>dose</option></select></label><label>Quantity received<input v-model="stockEntryQuantity" inputmode="numeric" placeholder="e.g. 24" :disabled="stockEntryLoading" /></label><label>Cost per unit (optional)<input v-model="stockEntryUnitCost" inputmode="decimal" placeholder="e.g. 35" :disabled="stockEntryLoading" /></label><label>Shelf location (optional)<input v-model.trim="stockEntryShelf" placeholder="e.g. Shelf A3" :disabled="stockEntryLoading" /></label><label>Reorder level<input v-model="stockEntryReorder" inputmode="numeric" :disabled="stockEntryLoading" /></label><label>Supplier (optional)<select v-model="stockEntrySupplierId" :disabled="stockEntryLoading"><option value="">No supplier / one-time stock</option><option v-for="supplier in supplierList" :key="supplier.id" :value="supplier.id">{{ supplier.name }}</option></select></label><p v-if="stockEntryError" class="form-error" role="alert">{{ stockEntryError }}</p><button class="primary-button" :disabled="stockEntryLoading" @click="saveStockEntry">{{ stockEntryLoading ? 'Saving...' : 'Save stock entry' }} <Check :size="18" /></button></section>
     </main>
 
@@ -825,6 +898,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
         <button class="drawer-row" @click="navigate('customers')"><UsersThree :size="20" weight="regular" /><span>Customers</span><CaretRight :size="17" /></button>
         <button class="drawer-row" @click="navigate('suppliers')"><Truck :size="20" weight="regular" /><span>Suppliers</span><CaretRight :size="17" /></button>
         <button class="drawer-row" @click="navigate('stock')"><Package :size="20" weight="regular" /><span>Stock</span><CaretRight :size="17" /></button>
+        <button class="drawer-row" @click="navigate('reports')"><ChartLineUp :size="20" weight="regular" /><span>Reports</span><CaretRight :size="17" /></button>
         <div class="drawer-divider"></div>
         <button class="drawer-row" @click="navigate('profile')"><User :size="20" weight="regular" /><span>Profile and settings</span><CaretRight :size="17" /></button>
         <button class="drawer-logout" @click="logout"><SignOut :size="20" weight="regular" /><span>Log out</span></button>
