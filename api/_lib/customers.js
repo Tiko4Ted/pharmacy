@@ -18,6 +18,27 @@ export default async function customerHandler(req, res) {
   try {
     await ensureCustomerSchema(); const user = await requireUser(req, res); if (!user) return
     const id = cleanText(req.query?.customerId, 80); const resource = cleanText(req.query?.resource, 20)
+    if (resource === 'seed') {
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
+      const specs = [
+        { name: 'Aisha Mohamed', phone: '+254733218905', location: 'Eastleigh', credit: 12500, family: true, date: '2026-12-18', spend: 86400, visits: [{ date: '2026-09-18', notes: 'Started monthly treatment and requested afternoon reminders.' }, { date: '2026-10-20', notes: 'Client arrived two days late and was under antibiotics.' }, { date: '2026-11-18', notes: 'Treatment collected. Next visit scheduled.' }] },
+        { name: 'Otieno Odhiambo', phone: '+254722910442', location: 'Kilimani', credit: 4200, family: true, date: '2026-12-22', spend: 64200, visits: [{ date: '2026-10-22', notes: 'Initial family planning counselling and treatment collection.' }, { date: '2026-11-20', notes: 'Client attended follow-up and reported no side effects.' }] },
+        { name: 'Mwangi Njoroge', phone: '+254745673009', location: 'Githurai', credit: 9800, family: false, date: null, spend: 38200, visits: [] },
+        { name: 'Wanjiku Kamau', phone: '+254712345678', location: 'Kawangware', credit: 0, family: false, date: null, spend: 128500, visits: [] },
+        { name: 'Hassan Ali', phone: '+254711802664', location: 'South B', credit: 15000, family: false, date: null, spend: 29400, visits: [] },
+        { name: 'Grace Wambui', phone: '+254701445566', location: 'Roysambu', credit: 0, family: true, date: '2027-01-03', spend: 51700, visits: [{ date: '2026-11-03', notes: 'Monthly treatment collected and next date confirmed.' }] },
+      ]
+      let seeded = 0
+      for (const spec of specs) {
+        const rows = await sql`INSERT INTO duka_customers (id, user_id, full_name, phone, location, credit_customer, credit_balance_cents, family_planning, next_family_planning_date, sms_reminders, lifetime_spend_cents) VALUES (${randomUUID()}, ${user.id}, ${spec.name}, ${spec.phone}, ${spec.location}, ${spec.credit > 0}, ${spec.credit * 100}, ${spec.family}, ${spec.date}, ${spec.family}, ${spec.spend * 100}) ON CONFLICT (user_id, phone, full_name) DO NOTHING RETURNING *`
+        if (!rows[0]) continue
+        seeded += 1
+        if (spec.credit > 0) await sql`INSERT INTO duka_customer_debt_entries (id, user_id, customer_id, type, amount_cents, method, note) VALUES (${randomUUID()}, ${user.id}, ${rows[0].id}, 'credit', ${spec.credit * 100}, 'Credit', 'Sample opening balance')`
+        for (const visit of spec.visits) await sql`INSERT INTO duka_customer_visits (id, user_id, customer_id, visit_date, status, notes) VALUES (${randomUUID()}, ${user.id}, ${rows[0].id}, ${visit.date}, 'Completed', ${visit.notes})`
+        if (spec.family) await sql`INSERT INTO duka_customer_visits (id, user_id, customer_id, visit_date, status, notes) VALUES (${randomUUID()}, ${user.id}, ${rows[0].id}, ${spec.date}, 'Scheduled', '')`
+      }
+      await recordActivity(user.id, 'sample_customers_loaded', { seeded }); return json(res, 201, { seeded, message: seeded ? `${seeded} sample customers added` : 'Sample customers already loaded' })
+    }
     if (!id) {
       if (req.method === 'POST') {
         const body = await readJson(req); const fullName = cleanText(body.fullName, 120); const phone = cleanText(body.phone, 20).replace(/[\s()-]/g, ''); const location = cleanText(body.location, 120); const credit = Boolean(body.creditCustomer); const family = Boolean(body.familyPlanning); const reminders = Boolean(body.smsReminders && family); const date = family ? cleanText(body.nextFamilyPlanningDate, 10) : ''
