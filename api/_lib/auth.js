@@ -143,6 +143,45 @@ export const ensureAuthSchema = async () => {
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_user_created_idx ON duka_supplier_orders (user_id, created_at DESC)`
   await sql`CREATE INDEX IF NOT EXISTS duka_supplier_orders_product_created_idx ON duka_supplier_orders (product_id, created_at DESC)`
   await ensureCustomerSchema()
+  await ensureSalesSchema()
+}
+
+let salesSchemaPromise
+export const ensureSalesSchema = () => {
+  if (!salesSchemaPromise) salesSchemaPromise = (async () => {
+    await ensureCustomerSchema()
+    await sql`
+      CREATE TABLE IF NOT EXISTS duka_sales (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+        receipt_number TEXT NOT NULL,
+        customer_id TEXT REFERENCES duka_customers(id) ON DELETE SET NULL,
+        customer_name TEXT NOT NULL DEFAULT 'Walk-in customer',
+        payment_method TEXT NOT NULL DEFAULT 'Cash',
+        total_cents INTEGER NOT NULL CHECK (total_cents > 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (user_id, receipt_number)
+      )
+    `
+    await sql`
+      CREATE TABLE IF NOT EXISTS duka_sale_items (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES duka_users(id) ON DELETE CASCADE,
+        sale_id TEXT NOT NULL REFERENCES duka_sales(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL REFERENCES duka_products(id) ON DELETE RESTRICT,
+        product_name TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents > 0),
+        line_total_cents INTEGER NOT NULL CHECK (line_total_cents > 0),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `
+    await sql`CREATE INDEX IF NOT EXISTS duka_sales_user_created_idx ON duka_sales (user_id, created_at DESC)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_sales_user_payment_idx ON duka_sales (user_id, payment_method, created_at DESC)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_sale_items_sale_idx ON duka_sale_items (sale_id, created_at DESC)`
+    await sql`CREATE INDEX IF NOT EXISTS duka_sale_items_user_product_idx ON duka_sale_items (user_id, product_id, created_at DESC)`
+  })().catch((error) => { salesSchemaPromise = undefined; throw error })
+  return salesSchemaPromise
 }
 
 let customerSchemaPromise

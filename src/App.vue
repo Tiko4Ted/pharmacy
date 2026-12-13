@@ -66,6 +66,19 @@ const customerError = ref('')
 const customerForm = ref({ fullName: '', phone: '', location: '', creditCustomer: false, familyPlanning: false, nextFamilyPlanningDate: '', smsReminders: true })
 const customerSaveLoading = ref(false)
 const customerSaveError = ref('')
+const salesList = ref([])
+const salesLoading = ref(false)
+const salesError = ref('')
+const salesPaymentFilter = ref('')
+const saleDraftItems = ref([])
+const saleDraftProductId = ref('')
+const saleDraftQuantity = ref('1')
+const saleDraftUnitPrice = ref('')
+const saleDraftCustomerId = ref('')
+const saleDraftPaymentMethod = ref('M-Pesa')
+const saleLoading = ref(false)
+const saleError = ref('')
+const lastSale = ref(null)
 const familyPlanningDate = ref('2026-12-18')
 const scheduleVisitOpen = ref(false)
 const scheduleDate = ref('2026-12-18')
@@ -186,6 +199,8 @@ const navigate = (screen) => {
   if (screen !== 'supplier-detail') supplierPaymentOpen.value = false
   if (screen !== 'supplier-detail') supplierSupplyOpen.value = false
   if (screen === 'customers') loadCustomers()
+  if (screen === 'sales') { loadSales(); loadProducts() }
+  if (screen === 'new-sale') { loadProducts(); loadCustomers() }
   if (screen === 'suppliers') loadSuppliers()
   if (screen === 'stock') { loadStock(); loadSuppliers() }
   if (screen === 'add-stock') loadSuppliers()
@@ -200,6 +215,31 @@ const loadCustomers = async () => {
     if (!response.ok) throw new Error(payload.error || 'Unable to load customers')
     customerList.value = payload.customers || []
   } catch (error) { customerError.value = error instanceof TypeError ? 'Unable to reach the customer service.' : error.message } finally { customerLoading.value = false }
+}
+
+const loadSales = async () => {
+  salesLoading.value = true; salesError.value = ''
+  try {
+    const query = new URLSearchParams({ resource: 'sales', limit: '100' }); if (salesPaymentFilter.value) query.set('payment', salesPaymentFilter.value)
+    const response = await fetch(`/api/products?${query.toString()}`, { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load sales'); salesList.value = payload.items || []
+  } catch (error) { salesError.value = error instanceof TypeError ? 'Unable to reach the sales service.' : error.message } finally { salesLoading.value = false }
+}
+
+const addSaleItem = () => {
+  const product = productList.value.find((row) => row.id === saleDraftProductId.value); const quantity = Number.parseInt(saleDraftQuantity.value, 10); const unitPrice = saleDraftUnitPrice.value
+  if (!product || !Number.isSafeInteger(quantity) || quantity <= 0 || !unitPrice) { saleError.value = 'Select a product, quantity, and selling price.'; return }
+  saleDraftItems.value = [...saleDraftItems.value, { productId: product.id, productName: product.name, quantity, unitPrice }]; saleDraftProductId.value = ''; saleDraftQuantity.value = '1'; saleDraftUnitPrice.value = ''; saleError.value = ''
+}
+
+const removeSaleItem = (index) => { saleDraftItems.value = saleDraftItems.value.filter((_, itemIndex) => itemIndex !== index) }
+const saleDraftTotal = computed(() => saleDraftItems.value.reduce((sum, item) => sum + (Number.parseFloat(String(item.unitPrice).replace(/[^0-9.]/g, '')) || 0) * item.quantity, 0))
+const completeSale = async () => {
+  if (saleLoading.value) return; saleError.value = ''; if (!saleDraftItems.value.length) { saleError.value = 'Add at least one product to the sale.'; return }
+  saleLoading.value = true
+  try {
+    const response = await fetch('/api/products?resource=sales', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ items: saleDraftItems.value, customerId: saleDraftCustomerId.value, paymentMethod: saleDraftPaymentMethod.value }) }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to complete sale')
+    lastSale.value = payload.sale; saleDraftItems.value = []; saleDraftCustomerId.value = ''; saleDraftPaymentMethod.value = 'M-Pesa'; showToast('Sale completed successfully'); navigate('payment-received')
+  } catch (error) { saleError.value = error instanceof TypeError ? 'Unable to reach the sales service.' : error.message } finally { saleLoading.value = false }
 }
 
 const loadSuppliers = async () => {
@@ -586,7 +626,8 @@ const filteredStock = computed(() => {
   return mockData.stock.filter((row) => row.join(' ').toLowerCase().includes(search.value.toLowerCase()))
 })
 
-const filteredSales = computed(() => mockData.sales.filter((row) => Object.values(row).join(' ').toLowerCase().includes(search.value.toLowerCase())))
+const filteredSales = computed(() => salesList.value.filter((row) => Object.values(row).join(' ').toLowerCase().includes(search.value.toLowerCase())))
+const setSalesPaymentFilter = (payment) => { salesPaymentFilter.value = payment; loadSales() }
 const filteredSuppliers = computed(() => supplierList.value.filter((supplier) => `${supplier.name} ${supplier.phone} ${supplier.products}`.toLowerCase().includes(search.value.toLowerCase())))
 const visibleVisits = computed(() => {
   const visits = [...selectedCustomer.value.visits].sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -702,20 +743,21 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
       </section>
 
       <section v-else-if="currentScreen === 'sales'" class="product-screen">
-        <PageHeader title="Sales" subtitle="23 receipts today" placeholder="Search receipt or customer..." v-model="search" @menu="toggleMenu" />
-        <div class="metric-grid"><MetricCard label="Total today" value="KES 48,650" note="23 receipts" :icon="Receipt" /><MetricCard label="Cash" value="KES 13,450" note="6 payments" :icon="CreditCard" /></div>
-        <div class="filter-row"><button class="active">Today</button><button>Week</button><button>Month</button><button>M-Pesa</button><button>Cash</button></div>
-        <div class="list-card"><SaleRow v-for="sale in filteredSales" :key="sale.receipt" v-bind="sale" /></div>
+        <PageHeader title="Sales" :subtitle="`${salesList.length} sold products`" placeholder="Search product or receipt..." v-model="search" @menu="toggleMenu" />
+        <div class="metric-grid"><MetricCard label="Sold products" :value="salesList.reduce((sum, sale) => sum + sale.quantity, 0)" note="loaded records" :icon="Package" /><MetricCard label="Sales value" :value="`KES ${(salesList.reduce((sum, sale) => sum + sale.lineTotalCents, 0) / 100).toLocaleString('en-KE')}`" note="selected view" :icon="Receipt" /></div>
+        <div class="filter-row"><button :class="{ active: salesPaymentFilter === '' }" @click="setSalesPaymentFilter('')">All</button><button :class="{ active: salesPaymentFilter === 'M-Pesa' }" @click="setSalesPaymentFilter('M-Pesa')">M-Pesa</button><button :class="{ active: salesPaymentFilter === 'Cash' }" @click="setSalesPaymentFilter('Cash')">Cash</button><button :class="{ active: salesPaymentFilter === 'Credit' }" @click="setSalesPaymentFilter('Credit')">Credit</button></div>
+        <p v-if="salesError" class="form-error" role="alert">{{ salesError }}</p><div v-if="salesLoading" class="empty-state">Loading sales...</div><div v-else-if="!filteredSales.length" class="empty-state">No sold products yet. Record a sale to see product-level history.</div><div v-else class="list-card"><SaleRow v-for="sale in filteredSales" :key="sale.id" :initials="sale.productName.slice(0, 2).toUpperCase()" :name="sale.productName" :receipt="`${sale.receiptNumber} · ${sale.quantity} sold · ${sale.customerName}`" :amount="sale.lineTotal" :badge="sale.paymentMethod" /></div>
       </section>
 
       <section v-else-if="currentScreen === 'new-sale'" class="product-screen">
-        <AppHeader title="New Sale" subtitle="Receipt #RC-2049" @back="navigate('dashboard')" @menu="toggleMenu" />
-        <button class="customer-picker"><Users :size="21" /> Walk-in customer <CaretRight :size="18" /></button><div class="section-heading"><h3>Items (3)</h3><button>Add item</button></div>
-        <div class="list-card item-list"><ItemRow name="Paracetamol 500mg" detail="KES 50 × 2 = KES 100" count="2" /><ItemRow name="ORS Sachets" detail="KES 70 × 1 = KES 70" count="1" /><ItemRow name="Vitamin C 500mg" detail="KES 105 × 6 = KES 630" count="6" /></div>
-        <div class="total-card"><span>Subtotal</span><strong>KES 800</strong><span>Total</span><strong>KES 800</strong></div><p class="field-label">Payment method</p><div class="filter-row"><button class="active">M-Pesa</button><button>Cash</button><button>Credit</button></div><button class="primary-button" @click="navigate('payment-received')">Complete sale <Check :size="18" /></button>
+        <AppHeader title="New Sale" subtitle="Add sold products to the receipt" @back="navigate('dashboard')" @menu="toggleMenu" />
+        <label>Customer (optional)<select v-model="saleDraftCustomerId"><option value="">Walk-in customer</option><option v-for="customer in customerList" :key="customer.id" :value="customer.id">{{ customer.fullName }}{{ customer.balanceCents > 0 ? ' · Credit balance' : '' }}</option></select></label>
+        <div class="sale-item-entry"><label>Product<select v-model="saleDraftProductId"><option value="" disabled>Select product</option><option v-for="product in productList" :key="product.id" :value="product.id">{{ product.name }}</option></select></label><div class="sale-entry-grid"><label>Quantity<input v-model="saleDraftQuantity" inputmode="numeric" /></label><label>Price per unit<input v-model="saleDraftUnitPrice" inputmode="decimal" placeholder="KES" /></label></div><button class="secondary-button" type="button" @click="addSaleItem">Add product</button></div>
+        <div class="section-heading"><h3>Sold products ({{ saleDraftItems.length }})</h3><span class="muted-caption">{{ `KES ${saleDraftTotal.toLocaleString('en-KE')}` }}</span></div><div v-if="!saleDraftItems.length" class="empty-state compact-empty">Add products to build this sale.</div><div v-else class="list-card item-list"><div v-for="(item, index) in saleDraftItems" :key="`${item.productId}-${index}`" class="item-row"><div><strong>{{ item.productName }}</strong><small>{{ item.quantity }} × KES {{ Number.parseFloat(item.unitPrice).toLocaleString('en-KE') }}</small></div><button class="remove-item" type="button" @click="removeSaleItem(index)">Remove</button></div></div>
+        <p class="field-label">Payment method</p><div class="filter-row"><button :class="{ active: saleDraftPaymentMethod === 'M-Pesa' }" @click="saleDraftPaymentMethod = 'M-Pesa'">M-Pesa</button><button :class="{ active: saleDraftPaymentMethod === 'Cash' }" @click="saleDraftPaymentMethod = 'Cash'">Cash</button><button :class="{ active: saleDraftPaymentMethod === 'Credit' }" @click="saleDraftPaymentMethod = 'Credit'">Credit</button></div><p v-if="saleError" class="form-error" role="alert">{{ saleError }}</p><button class="primary-button" :disabled="saleLoading" @click="completeSale">{{ saleLoading ? 'Completing...' : 'Complete sale' }} <Check :size="18" /></button>
       </section>
 
-      <section v-else-if="currentScreen === 'payment-received'" class="auth-screen payment-screen"><div class="success-mark"><Check :size="40" /></div><h1>Payment received</h1><strong class="payment-amount">KES 800</strong><p>M-Pesa · Receipt #RC-2049 · 4:32 PM</p><div class="receipt-card"><ReceiptLine label="Paracetamol 500mg × 2" amount="KES 100" /><ReceiptLine label="ORS Sachets × 1" amount="KES 70" /><ReceiptLine label="Vitamin C 500mg × 6" amount="KES 630" /><hr /><ReceiptLine label="Customer" amount="Walk-in customer" /><ReceiptLine label="Total paid" amount="KES 800" strong /></div><button class="primary-button" @click="navigate('dashboard')">Back to dashboard</button></section>
+      <section v-else-if="currentScreen === 'payment-received'" class="auth-screen payment-screen"><div class="success-mark"><Check :size="40" /></div><h1>Sale completed</h1><strong class="payment-amount">{{ lastSale?.total || 'KES 0' }}</strong><p>{{ lastSale?.paymentMethod || 'Payment' }} · {{ lastSale?.receiptNumber || 'Receipt' }}</p><div class="receipt-card"><ReceiptLine v-for="item in lastSale?.items || []" :key="item.id" :label="`${item.productName} × ${item.quantity}`" :amount="item.lineTotal" /><hr /><ReceiptLine label="Customer" :amount="lastSale?.customerName || 'Walk-in customer'" /><ReceiptLine label="Total paid" :amount="lastSale?.total || 'KES 0'" strong /></div><button class="primary-button" @click="navigate('sales')">View sales</button></section>
 
       <section v-else-if="currentScreen === 'customers'" class="product-screen"><PageHeader title="Customers" :subtitle="`${customerList.length} customers`" placeholder="Search name or phone..." v-model="search" @menu="toggleMenu" /><div class="filter-row"><button :class="{ active: customerFilter === 'all' }" @click="setCustomerFilter('all')">All</button><button :class="{ active: customerFilter === 'family-planning' }" @click="setCustomerFilter('family-planning')">Family planning</button><button :class="{ active: customerFilter === 'credit' }" @click="setCustomerFilter('credit')">With credit</button><button :class="{ active: customerFilter === 'top-buyers' }" @click="setCustomerFilter('top-buyers')">Top buyers</button></div><p v-if="customerError" class="form-error" role="alert">{{ customerError }}</p><div v-if="customerLoading" class="empty-state">Loading customers...</div><div v-else-if="!filteredCustomers.length" class="empty-state">No customers match this view.</div><div v-else class="list-card"><button v-for="customer in filteredCustomers" :key="customer.id" class="customer-row customer-button" @click="openCustomer(customer)"><div class="avatar">{{ customer.initials }}</div><div class="row-main"><strong>{{ customer.fullName }}</strong><small>{{ [customer.phone, customer.location].filter(Boolean).join(' · ') || 'No contact details' }}</small><small v-if="customer.familyPlanning" class="reminder-label">Family planning client</small></div><div class="row-side"><strong :class="{ debt: customer.balanceCents > 0 }">{{ customer.balance }}</strong><small :class="statusClass(customer.status)">{{ customer.status }}</small></div><CaretRight :size="17" /></button></div></section>
 

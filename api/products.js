@@ -1,10 +1,12 @@
-import { normalizePhone } from './_lib/auth.js'
+import { ensureSalesSchema, normalizePhone } from './_lib/auth.js'
 import { cleanText, parseAmountCents, requireUser, sql, randomUUID, recordActivity } from './_lib/suppliers.js'
 import { json, methodNotAllowed, readJson } from './_lib/http.js'
 
 const publicProduct = (row) => ({ id: row.id, name: row.name, sku: row.sku, unit: row.unit, active: row.active, supplierCount: Number(row.supplier_count || 0) })
 const publicStock = (row) => ({ id: row.id, productId: row.product_id, name: row.name, sku: row.sku, unit: row.unit, quantity: Number(row.quantity || 0), status: row.status, shelfLocation: row.shelf_location || '', reorderLevel: Number(row.reorder_level || 0), updatedAt: row.updated_at })
 const publicOrder = (row) => ({ id: row.id, productId: row.product_id, productName: row.product_name, supplierId: row.supplier_id, supplierName: row.supplier_name, supplierPhone: row.supplier_phone, quantity: Number(row.quantity), status: row.status, messageStatus: row.message_status, createdAt: row.created_at })
+const publicSaleItem = (row) => ({ id: row.id, saleId: row.sale_id, receiptNumber: row.receipt_number, productId: row.product_id, productName: row.product_name, quantity: Number(row.quantity), unitPriceCents: Number(row.unit_price_cents), unitPrice: `KES ${(Number(row.unit_price_cents) / 100).toLocaleString('en-KE')}`, lineTotalCents: Number(row.line_total_cents), lineTotal: `KES ${(Number(row.line_total_cents) / 100).toLocaleString('en-KE')}`, paymentMethod: row.payment_method, customerName: row.customer_name, createdAt: row.created_at })
+const publicSale = (row) => ({ id: row.id, receiptNumber: row.receipt_number, customerName: row.customer_name, paymentMethod: row.payment_method, totalCents: Number(row.total_cents), total: `KES ${(Number(row.total_cents) / 100).toLocaleString('en-KE')}`, createdAt: row.created_at, items: row.items || [] })
 
 const sendSupplierMessage = async ({ phone, message }) => {
   if (phone && !/^\+?[0-9]{9,15}$/.test(phone)) return { status: 'no_recipient', reference: '' }
@@ -30,6 +32,50 @@ export default async function handler(req, res) {
     if (!user) return
     const resource = cleanText(req.query?.resource, 20)
     const productId = cleanText(req.query?.productId, 80)
+
+    if (resource === 'sales') {
+      await ensureSalesSchema()
+      const requestedSaleId = cleanText(req.query?.saleId, 80)
+      if (req.method === 'GET') {
+        if (requestedSaleId) {
+          const saleRows = await sql`SELECT id, receipt_number, customer_name, payment_method, total_cents, created_at FROM duka_sales WHERE id = ${requestedSaleId} AND user_id = ${user.id} LIMIT 1`
+          if (!saleRows[0]) return json(res, 404, { error: 'Sale not found' })
+          const items = await sql`SELECT i.id, i.sale_id, s.receipt_number, i.product_id, i.product_name, i.quantity, i.unit_price_cents, i.line_total_cents, s.payment_method, s.customer_name, i.created_at FROM duka_sale_items i JOIN duka_sales s ON s.id = i.sale_id WHERE i.sale_id = ${requestedSaleId} AND i.user_id = ${user.id} ORDER BY i.created_at ASC`
+          return json(res, 200, { sale: publicSale({ ...saleRows[0], items: items.map(publicSaleItem) }) })
+        }
+        const search = cleanText(req.query?.search, 80); const payment = cleanText(req.query?.payment, 20); const limit = Math.min(Math.max(Number.parseInt(req.query?.limit || '100', 10) || 100, 1), 200); const like = `%${search}%`
+        const items = await sql`SELECT i.id, i.sale_id, s.receipt_number, i.product_id, i.product_name, i.quantity, i.unit_price_cents, i.line_total_cents, s.payment_method, s.customer_name, i.created_at FROM duka_sale_items i JOIN duka_sales s ON s.id = i.sale_id WHERE i.user_id = ${user.id} AND (${payment} = '' OR s.payment_method = ${payment}) AND (i.product_name ILIKE ${like} OR s.receipt_number ILIKE ${like} OR s.customer_name ILIKE ${like}) ORDER BY i.created_at DESC LIMIT ${limit}`
+        return json(res, 200, { items: items.map(publicSaleItem), limit })
+      }
+      if (req.method !== 'POST') return methodNotAllowed(res, ['GET', 'POST'])
+      const body = await readJson(req); const method = ['Cash', 'M-Pesa', 'Credit'].includes(body.paymentMethod) ? body.paymentMethod : 'Cash'; const customerId = cleanText(body.customerId, 80); const customerName = cleanText(body.customerName || 'Walk-in customer', 120); const inputItems = Array.isArray(body.items) ? body.items.slice(0, 50) : []
+      if (!inputItems.length) return json(res, 400, { error: 'Add at least one product to the sale' })
+      if (method === 'Credit' && !customerId) return json(res, 400, { error: 'Select a customer for a credit sale' })
+      let customer = null
+      if (customerId) { customer = (await sql`SELECT id, full_name, phone FROM duka_customers WHERE id = ${customerId} AND user_id = ${user.id} AND active = TRUE LIMIT 1`)[0]; if (!customer) return json(res, 404, { error: 'Customer not found' }) }
+      const items = []
+      for (const input of inputItems) {
+        const product = await getProduct(user.id, cleanText(input.productId, 80)); const quantity = Number.parseInt(input.quantity, 10); const unitPriceCents = parseAmountCents(input.unitPrice)
+        if (!product || !Number.isSafeInteger(quantity) || quantity <= 0 || !unitPriceCents) return json(res, 400, { error: 'Each sale item needs a valid product, quantity, and price' })
+        const available = await sql`SELECT quantity FROM duka_inventory WHERE user_id = ${user.id} AND product_id = ${product.id} LIMIT 1`
+        if (!available[0] || Number(available[0].quantity) < quantity) return json(res, 409, { error: `${product.name} does not have enough stock` })
+        items.push({ product, quantity, unitPriceCents, lineTotalCents: quantity * unitPriceCents })
+      }
+      const totalCents = items.reduce((sum, item) => sum + item.lineTotalCents, 0); const saleId = randomUUID(); const receiptNumber = `RC-${Date.now().toString().slice(-8)}`
+      const queries = [sql`INSERT INTO duka_sales (id, user_id, receipt_number, customer_id, customer_name, payment_method, total_cents) VALUES (${saleId}, ${user.id}, ${receiptNumber}, ${customer?.id || null}, ${customer?.full_name || customerName}, ${method}, ${totalCents})`]
+      for (const item of items) {
+        queries.push(sql`UPDATE duka_inventory SET quantity = quantity - ${item.quantity}, status = CASE WHEN quantity - ${item.quantity} <= 0 THEN 'Out of stock' WHEN quantity - ${item.quantity} <= reorder_level THEN 'Low' ELSE 'Healthy' END, updated_at = NOW() WHERE user_id = ${user.id} AND product_id = ${item.product.id} AND quantity >= ${item.quantity}`)
+        queries.push(sql`INSERT INTO duka_sale_items (id, user_id, sale_id, product_id, product_name, quantity, unit_price_cents, line_total_cents) VALUES (${randomUUID()}, ${user.id}, ${saleId}, ${item.product.id}, ${item.product.name}, ${item.quantity}, ${item.unitPriceCents}, ${item.lineTotalCents})`)
+      }
+      if (method === 'Credit') {
+        queries.push(sql`UPDATE duka_customers SET credit_customer = TRUE, credit_balance_cents = credit_balance_cents + ${totalCents}, updated_at = NOW() WHERE id = ${customer.id} AND user_id = ${user.id}`)
+        queries.push(sql`INSERT INTO duka_customer_debt_entries (id, user_id, customer_id, type, amount_cents, method, note) VALUES (${randomUUID()}, ${user.id}, ${customer.id}, 'credit', ${totalCents}, ${method}, ${`Credit sale ${receiptNumber}`})`)
+      }
+      queries.push(sql`UPDATE duka_customers SET lifetime_spend_cents = lifetime_spend_cents + ${totalCents}, updated_at = NOW() WHERE id = ${customer?.id || ''} AND user_id = ${user.id}`)
+      await sql.transaction(queries)
+      await recordActivity(user.id, 'sale_created', { saleId, receiptNumber, totalCents, itemCount: items.length })
+      return json(res, 201, { sale: publicSale({ id: saleId, receipt_number: receiptNumber, customer_name: customer?.full_name || customerName, payment_method: method, total_cents: totalCents, created_at: new Date().toISOString(), items: items.map((item, index) => publicSaleItem({ id: `item-${index}`, sale_id: saleId, receipt_number: receiptNumber, product_id: item.product.id, product_name: item.product.name, quantity: item.quantity, unit_price_cents: item.unitPriceCents, line_total_cents: item.lineTotalCents, payment_method: method, customer_name: customer?.full_name || customerName, created_at: new Date().toISOString() })) }) })
+    }
 
     if (resource === 'seed') {
       if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
