@@ -216,7 +216,7 @@ const navigate = (screen) => {
   if (screen !== 'supplier-detail') supplierSupplyOpen.value = false
   if (screen === 'customers') loadCustomers()
   if (screen === 'dashboard') loadDashboard()
-  if (screen === 'sales') { loadSales(); loadProducts() }
+  if (screen === 'sales') { seedSampleSales(); loadProducts() }
   if (screen === 'new-sale') { loadProducts(); loadCustomers() }
   if (screen === 'suppliers') loadSuppliers()
   if (screen === 'stock') { loadStock(); loadSuppliers() }
@@ -830,7 +830,6 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'sales'" class="product-screen">
         <PageHeader title="Sales" :subtitle="`${salesList.length} sold products`" placeholder="Search product or receipt..." v-model="search" @menu="toggleMenu" />
-        <button class="text-button seed-customers-button" :disabled="salesSeedLoading" @click="seedSampleSales">{{ salesSeedLoading ? 'Loading sample sales...' : 'Load pharmacy sample sales' }}</button>
         <div class="metric-grid"><MetricCard label="Sold products" :value="salesList.reduce((sum, sale) => sum + sale.quantity, 0)" note="loaded records" :icon="Package" /><MetricCard label="Sales value" :value="`KES ${(salesList.reduce((sum, sale) => sum + sale.lineTotalCents, 0) / 100).toLocaleString('en-KE')}`" note="selected view" :icon="Receipt" /></div>
         <div class="filter-row"><button :class="{ active: salesPaymentFilter === '' }" @click="setSalesPaymentFilter('')">All</button><button :class="{ active: salesPaymentFilter === 'M-Pesa' }" @click="setSalesPaymentFilter('M-Pesa')">M-Pesa</button><button :class="{ active: salesPaymentFilter === 'Cash' }" @click="setSalesPaymentFilter('Cash')">Cash</button><button :class="{ active: salesPaymentFilter === 'Credit' }" @click="setSalesPaymentFilter('Credit')">Credit</button></div>
         <p v-if="salesError" class="form-error" role="alert">{{ salesError }}</p><div v-if="salesLoading" class="empty-state">Loading sales...</div><div v-else-if="!filteredSales.length" class="empty-state">No sold products yet. Record a sale to see product-level history.</div><div v-else class="list-card"><SaleRow v-for="sale in filteredSales" :key="sale.id" :initials="sale.productName.slice(0, 2).toUpperCase()" :name="sale.productName" :receipt="`${sale.receiptNumber} · ${sale.quantity} sold · ${sale.customerName}`" :amount="sale.lineTotal" :badge="sale.paymentMethod" /></div>

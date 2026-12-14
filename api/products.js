@@ -185,6 +185,19 @@ export default async function handler(req, res) {
         { receipt: 'DEMO-1005', daysAgo: 3, customer: 'Walk-in customer', payment: 'Cash', items: [{ name: 'Omeprazole 20mg', quantity: 2, price: 130 }] },
         { receipt: 'DEMO-1006', daysAgo: 4, customer: 'Hassan Ali', payment: 'Credit', items: [{ name: 'Cetirizine 10mg', quantity: 1, price: 90 }, { name: 'Paracetamol 500mg', quantity: 1, price: 60 }] },
         { receipt: 'DEMO-1007', daysAgo: 6, customer: 'Grace Njeri', payment: 'M-Pesa', items: [{ name: 'Depo-Provera Injection', quantity: 1, price: 550 }] },
+        { receipt: 'DEMO-1008', daysAgo: 7, customer: 'Aisha Mohamed', payment: 'Cash', items: [{ name: 'Paracetamol 500mg', quantity: 1, price: 60 }, { name: 'ORS Sachets', quantity: 2, price: 70 }] },
+        { receipt: 'DEMO-1009', daysAgo: 8, customer: 'Walk-in customer', payment: 'M-Pesa', items: [{ name: 'Amoxicillin 500mg', quantity: 2, price: 240 }] },
+        { receipt: 'DEMO-1010', daysAgo: 9, customer: 'Otieno Odhiambo', payment: 'Credit', items: [{ name: 'Omeprazole 20mg', quantity: 1, price: 130 }, { name: 'Vitamin C 500mg', quantity: 1, price: 150 }] },
+        { receipt: 'DEMO-1011', daysAgo: 10, customer: 'Wanjiku Kamau', payment: 'Cash', items: [{ name: 'Cetirizine 10mg', quantity: 2, price: 90 }] },
+        { receipt: 'DEMO-1012', daysAgo: 11, customer: 'Walk-in customer', payment: 'M-Pesa', items: [{ name: 'Artemether-Lumefantrine 20/120mg', quantity: 1, price: 320 }, { name: 'Paracetamol 500mg', quantity: 2, price: 60 }] },
+        { receipt: 'DEMO-1013', daysAgo: 12, customer: 'Hassan Ali', payment: 'Cash', items: [{ name: 'ORS Sachets', quantity: 4, price: 70 }] },
+        { receipt: 'DEMO-1014', daysAgo: 13, customer: 'Grace Njeri', payment: 'M-Pesa', items: [{ name: 'Vitamin C 500mg', quantity: 2, price: 150 }] },
+        { receipt: 'DEMO-1015', daysAgo: 14, customer: 'Walk-in customer', payment: 'Cash', items: [{ name: 'Depo-Provera Injection', quantity: 1, price: 550 }, { name: 'Paracetamol 500mg', quantity: 1, price: 60 }] },
+        { receipt: 'DEMO-1016', daysAgo: 16, customer: 'Aisha Mohamed', payment: 'M-Pesa', items: [{ name: 'Omeprazole 20mg', quantity: 2, price: 130 }] },
+        { receipt: 'DEMO-1017', daysAgo: 18, customer: 'Walk-in customer', payment: 'Cash', items: [{ name: 'Amoxicillin 500mg', quantity: 1, price: 240 }, { name: 'Cetirizine 10mg', quantity: 1, price: 90 }] },
+        { receipt: 'DEMO-1018', daysAgo: 20, customer: 'Otieno Odhiambo', payment: 'Credit', items: [{ name: 'ORS Sachets', quantity: 2, price: 70 }, { name: 'Vitamin C 500mg', quantity: 1, price: 150 }] },
+        { receipt: 'DEMO-1019', daysAgo: 22, customer: 'Walk-in customer', payment: 'M-Pesa', items: [{ name: 'Paracetamol 500mg', quantity: 3, price: 60 }] },
+        { receipt: 'DEMO-1020', daysAgo: 25, customer: 'Wanjiku Kamau', payment: 'Cash', items: [{ name: 'Artemether-Lumefantrine 20/120mg', quantity: 1, price: 320 }] },
       ]
       let seeded = 0; let skipped = 0
       for (const spec of saleSpecs) {
