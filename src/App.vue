@@ -80,6 +80,7 @@ const saleDraftCustomerId = ref('')
 const saleDraftPaymentMethod = ref('M-Pesa')
 const saleLoading = ref(false)
 const saleError = ref('')
+const salesSeedLoading = ref(false)
 const lastSale = ref(null)
 const dashboardLoading = ref(false)
 const dashboardError = ref('')
@@ -249,6 +250,15 @@ const loadSales = async () => {
     const query = new URLSearchParams({ resource: 'sales', limit: '100' }); if (salesPaymentFilter.value) query.set('payment', salesPaymentFilter.value)
     const response = await fetch(`/api/products?${query.toString()}`, { credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load sales'); salesList.value = payload.items || []
   } catch (error) { salesError.value = error instanceof TypeError ? 'Unable to reach the sales service.' : error.message } finally { salesLoading.value = false }
+}
+
+const seedSampleSales = async () => {
+  if (salesSeedLoading.value) return
+  salesSeedLoading.value = true; salesError.value = ''
+  try {
+    const response = await fetch('/api/products?resource=seed-sales', { method: 'POST', credentials: 'include' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.error || 'Unable to load sample sales')
+    await loadSales(); await loadDashboard(); showToast(payload.message || 'Sample sales loaded')
+  } catch (error) { salesError.value = error instanceof TypeError ? 'Unable to reach the sales service.' : error.message } finally { salesSeedLoading.value = false }
 }
 
 const loadDashboard = async () => {
@@ -820,6 +830,7 @@ const ReceiptLine = { props: ['label', 'amount', 'strong'], setup(props) { retur
 
       <section v-else-if="currentScreen === 'sales'" class="product-screen">
         <PageHeader title="Sales" :subtitle="`${salesList.length} sold products`" placeholder="Search product or receipt..." v-model="search" @menu="toggleMenu" />
+        <button class="text-button seed-customers-button" :disabled="salesSeedLoading" @click="seedSampleSales">{{ salesSeedLoading ? 'Loading sample sales...' : 'Load pharmacy sample sales' }}</button>
         <div class="metric-grid"><MetricCard label="Sold products" :value="salesList.reduce((sum, sale) => sum + sale.quantity, 0)" note="loaded records" :icon="Package" /><MetricCard label="Sales value" :value="`KES ${(salesList.reduce((sum, sale) => sum + sale.lineTotalCents, 0) / 100).toLocaleString('en-KE')}`" note="selected view" :icon="Receipt" /></div>
         <div class="filter-row"><button :class="{ active: salesPaymentFilter === '' }" @click="setSalesPaymentFilter('')">All</button><button :class="{ active: salesPaymentFilter === 'M-Pesa' }" @click="setSalesPaymentFilter('M-Pesa')">M-Pesa</button><button :class="{ active: salesPaymentFilter === 'Cash' }" @click="setSalesPaymentFilter('Cash')">Cash</button><button :class="{ active: salesPaymentFilter === 'Credit' }" @click="setSalesPaymentFilter('Credit')">Credit</button></div>
         <p v-if="salesError" class="form-error" role="alert">{{ salesError }}</p><div v-if="salesLoading" class="empty-state">Loading sales...</div><div v-else-if="!filteredSales.length" class="empty-state">No sold products yet. Record a sale to see product-level history.</div><div v-else class="list-card"><SaleRow v-for="sale in filteredSales" :key="sale.id" :initials="sale.productName.slice(0, 2).toUpperCase()" :name="sale.productName" :receipt="`${sale.receiptNumber} · ${sale.quantity} sold · ${sale.customerName}`" :amount="sale.lineTotal" :badge="sale.paymentMethod" /></div>

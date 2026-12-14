@@ -173,6 +173,44 @@ export default async function handler(req, res) {
       return json(res, 201, { ok: true, suppliersAdded: suppliers.length, productsCreated, stockSeeded })
     }
 
+    if (resource === 'seed-sales') {
+      if (req.method !== 'POST') return methodNotAllowed(res, ['POST'])
+      if (normalizePhone(user.phone) !== '+254716968597') return json(res, 403, { error: 'Seed data is reserved for the test account' })
+      await ensureSalesSchema()
+      const saleSpecs = [
+        { receipt: 'DEMO-1001', daysAgo: 0, customer: 'Aisha Mohamed', payment: 'M-Pesa', items: [{ name: 'Paracetamol 500mg', quantity: 2, price: 60 }] },
+        { receipt: 'DEMO-1002', daysAgo: 0, customer: 'Walk-in customer', payment: 'Cash', items: [{ name: 'ORS Sachets', quantity: 3, price: 70 }, { name: 'Vitamin C 500mg', quantity: 1, price: 150 }] },
+        { receipt: 'DEMO-1003', daysAgo: 1, customer: 'Otieno Odhiambo', payment: 'Credit', items: [{ name: 'Amoxicillin 500mg', quantity: 1, price: 240 }] },
+        { receipt: 'DEMO-1004', daysAgo: 2, customer: 'Wanjiku Kamau', payment: 'M-Pesa', items: [{ name: 'Artemether-Lumefantrine 20/120mg', quantity: 2, price: 320 }] },
+        { receipt: 'DEMO-1005', daysAgo: 3, customer: 'Walk-in customer', payment: 'Cash', items: [{ name: 'Omeprazole 20mg', quantity: 2, price: 130 }] },
+        { receipt: 'DEMO-1006', daysAgo: 4, customer: 'Hassan Ali', payment: 'Credit', items: [{ name: 'Cetirizine 10mg', quantity: 1, price: 90 }, { name: 'Paracetamol 500mg', quantity: 1, price: 60 }] },
+        { receipt: 'DEMO-1007', daysAgo: 6, customer: 'Grace Njeri', payment: 'M-Pesa', items: [{ name: 'Depo-Provera Injection', quantity: 1, price: 550 }] },
+      ]
+      let seeded = 0; let skipped = 0
+      for (const spec of saleSpecs) {
+        if ((await sql`SELECT id FROM duka_sales WHERE user_id = ${user.id} AND receipt_number = ${spec.receipt} LIMIT 1`)[0]) { skipped += 1; continue }
+        const products = []
+        for (const item of spec.items) {
+          const product = (await sql`SELECT id, name, unit FROM duka_products WHERE user_id = ${user.id} AND LOWER(name) = LOWER(${item.name}) AND active = TRUE LIMIT 1`)[0]
+          if (!product) return json(res, 400, { error: 'Load pharmacy sample stock before loading sample sales' })
+          products.push({ ...item, product, unitPriceCents: parseAmountCents(String(item.price)), lineTotalCents: item.quantity * parseAmountCents(String(item.price)) })
+        }
+        const customer = (await sql`SELECT id, full_name FROM duka_customers WHERE user_id = ${user.id} AND LOWER(full_name) = LOWER(${spec.customer}) AND active = TRUE LIMIT 1`)[0]
+        const totalCents = products.reduce((sum, item) => sum + item.lineTotalCents, 0); const saleId = randomUUID(); const createdAt = new Date(Date.now() - spec.daysAgo * 86400000).toISOString()
+        const queries = [sql`INSERT INTO duka_sales (id, user_id, receipt_number, customer_id, customer_name, payment_method, total_cents, created_at) VALUES (${saleId}, ${user.id}, ${spec.receipt}, ${customer?.id || null}, ${customer?.full_name || spec.customer}, ${spec.payment}, ${totalCents}, ${createdAt})`]
+        for (const item of products) {
+          queries.push(sql`UPDATE duka_inventory SET quantity = GREATEST(quantity - ${item.quantity}, 0), status = CASE WHEN GREATEST(quantity - ${item.quantity}, 0) <= 0 THEN 'Out of stock' WHEN GREATEST(quantity - ${item.quantity}, 0) <= reorder_level THEN 'Low' ELSE 'Healthy' END, updated_at = NOW() WHERE user_id = ${user.id} AND product_id = ${item.product.id}`)
+          queries.push(sql`INSERT INTO duka_sale_items (id, user_id, sale_id, product_id, product_name, quantity, unit_price_cents, line_total_cents, created_at) VALUES (${randomUUID()}, ${user.id}, ${saleId}, ${item.product.id}, ${item.product.name}, ${item.quantity}, ${item.unitPriceCents}, ${item.lineTotalCents}, ${createdAt})`)
+        }
+        if (spec.payment === 'Credit' && customer?.id) queries.push(sql`UPDATE duka_customers SET credit_customer = TRUE, credit_balance_cents = credit_balance_cents + ${totalCents}, lifetime_spend_cents = lifetime_spend_cents + ${totalCents}, updated_at = NOW() WHERE id = ${customer.id} AND user_id = ${user.id}`)
+        else if (customer?.id) queries.push(sql`UPDATE duka_customers SET lifetime_spend_cents = lifetime_spend_cents + ${totalCents}, updated_at = NOW() WHERE id = ${customer.id} AND user_id = ${user.id}`)
+        if (spec.payment === 'Credit' && customer?.id) queries.push(sql`INSERT INTO duka_customer_debt_entries (id, user_id, customer_id, type, amount_cents, method, note, created_at) VALUES (${randomUUID()}, ${user.id}, ${customer.id}, 'credit', ${totalCents}, 'Credit', ${`Sample sale ${spec.receipt}`}, ${createdAt})`)
+        await sql.transaction(queries); seeded += 1
+      }
+      await recordActivity(user.id, 'pharmacy_sample_sales_loaded', { seeded, skipped })
+      return json(res, 201, { ok: true, seeded, skipped, message: seeded ? `${seeded} sample sales loaded` : 'Sample sales already loaded' })
+    }
+
     if (resource === 'stock') {
       if (req.method === 'GET') {
         const rows = await sql`SELECT p.id, p.id AS product_id, p.name, p.sku, p.unit, COALESCE(i.quantity, 0) AS quantity, COALESCE(i.status, 'Healthy') AS status, COALESCE(i.shelf_location, '') AS shelf_location, COALESCE(i.reorder_level, 10) AS reorder_level, i.updated_at FROM duka_products p LEFT JOIN duka_inventory i ON i.product_id = p.id AND i.user_id = ${user.id} WHERE p.user_id = ${user.id} AND p.active = TRUE ORDER BY p.name ASC LIMIT 500`
